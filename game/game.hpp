@@ -572,7 +572,7 @@ struct game {
                 }
                 // it passed us (from ahead to behind): a near miss if close and fast
                 if (t.relPrev > 0.0 && rel <= 0.0 && gapX < 1.4f && gapX > -0.05f && pv->kmh() >= hsKmh && mode != gameMode::freeRide) {
-                    combo = comboT > 0.f ? std::min(combo + 1, 5) : 1;
+                    combo = comboT > 0.f ? combo + 1 : 1;
                     comboT = 3.0f;
                     int base = gapX < 0.6f ? 200 : 100;
                     if (t.dir < 0) base += 100;
@@ -583,7 +583,7 @@ struct game {
                     std::string s = (gapX < 0.6f ? "CLOSE CALL +" : "NEAR MISS +") + std::to_string(pts);
                     if (combo > 1) s += "  x" + std::to_string(combo);
                     say(s, gapX < 0.6f ? rgb(255, 210, 60) : rgb(255, 255, 255), t.x < px ? -140.f : 140.f);
-                    if (fx) fx->play(fx->whooshB, 90.f, 0.9f + 0.1f * combo);
+                    if (fx) fx->play(fx->whooshB, 90.f, 0.9f + 0.1f * std::min(combo, 5));
                 }
             }
             t.relPrev = rel;

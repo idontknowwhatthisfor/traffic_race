@@ -54,7 +54,7 @@ Modelled on Traffic Racer's rules:
 
 - **Endless**: four lanes one way. Points accrue with speed above 50 km/h; above 100 km/h the rate is
   x1.5 (HIGH SPEED) and passing a car closely is a **near miss** (+100, or +200 for a **close call**
-  under 0.6 m), chained into combos up to x5 within 3 s. One crash ends the run.
+  under 0.6 m), chained into unlimited combos within 3 s. One crash ends the run.
 - **Two-Way**: two lanes each way. Driving in the oncoming lanes doubles the rate (OPPOSITE LANE x2)
   and near misses with oncoming traffic are worth +100 more.
 - **Time Trial**: 60 s on the clock, +30 s at every 2 km checkpoint; your score is the distance.
