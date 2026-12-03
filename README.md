@@ -117,6 +117,7 @@ All engines of the simulator (`./eng_game --list`), each with its tuned version 
 | `inline4` (Honda Fit gearing) | hatchback |
 | `rs3` | sport hatch with wing |
 | `agera-r` | hypercar |
+| `laferrari` | hypercar, long and low, in red |
 | `lfa` | supercar |
 | `rb26` | coupe with wing |
 | `mustang-v6` | muscle car |

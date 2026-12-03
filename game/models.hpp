@@ -408,6 +408,7 @@ inline vmodel playerModelFor(const std::string &id, bool bike) {
     if (id == "inline4") return buildCar(hatchShape(rgb(30, 90, 200)), "hatchback");
     if (id == "rs3") { carShape s = hatchShape(rgb(70, 150, 90)); s.L = 4.4f; s.roof = 1.42f; s.belt = 0.92f; s.noseY = 0.7f; s.clear = 0.13f; s.wheelR = 0.33f; s.wheelW = 0.25f; s.wheelbase = 2.63f; s.ws = 1.0f; s.roofFront = 1.75f; s.roofBack = 3.85f; s.rearBase = 4.15f; s.spoiler = true; s.rim = rgb(50, 50, 55); return buildCar(s, "sport hatch"); }
     if (id == "agera-r") { carShape s = hyperShape(rgb(245, 120, 20)); s.rim = rgb(40, 40, 44); return buildCar(s, "hypercar"); }
+    if (id == "laferrari") { carShape s = hyperShape(rgb(190, 10, 18)); s.L = 4.7f; s.W = 1.99f; s.roof = 1.12f; s.noseY = 0.46f; s.wheelbase = 2.65f; s.wheelR = 0.35f; s.wheelW = 0.29f; s.ws = 1.55f; s.roofFront = 2.15f; s.roofBack = 2.9f; s.rearBase = 4.3f; s.rim = rgb(35, 35, 38); return buildCar(s, "hypercar"); }
     if (id == "lfa") { carShape s = superShape(rgb(235, 235, 240)); s.spoiler = true; s.rim = rgb(60, 60, 66); return buildCar(s, "supercar"); }
     if (id == "rb26") { carShape s = coupeShape(rgb(40, 70, 170)); s.spoiler = true; s.rim = rgb(150, 150, 155); return buildCar(s, "coupe"); }
     if (id == "mustang-v6") { carShape s = coupeShape(rgb(200, 25, 30)); s.L = 4.8f; s.noseY = 0.74f; s.ws = 1.55f; s.roofFront = 2.25f; s.roofBack = 3.25f; s.rearBase = 4.15f; return buildCar(s, "muscle car"); }
@@ -429,7 +430,7 @@ inline vmodel playerModelFor(const std::string &id, bool bike) {
 // sport bike.
 inline float tyreGrip(const std::string &id, bool bike) {
     if (id == "ca2006") return 2.6f;
-    if (id == "agera-r" || id == "lfa" || id == "rs3" || id == "rb26") return 1.25f;
+    if (id == "agera-r" || id == "laferrari" || id == "lfa" || id == "rs3" || id == "rb26") return 1.25f;
     if (id == "road-glide" || id == "mxking") return 1.0f;
     return bike ? 1.2f : 1.1f;
 }
