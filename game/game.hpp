@@ -625,4 +625,30 @@ struct highScores {
     }
 };
 
+// ---- sound settings (pause screen), kept next to the game in a git-ignored file ----------------
+struct soundSettings {
+    // percent, in steps of 10
+    int master = 100, engine = 100, effects = 100;
+    std::string path = "settings.txt";
+    static constexpr int COUNT = 3;
+    static constexpr const char *NAMES[COUNT] = {"MASTER", "ENGINE", "EFFECTS"};
+    int &at(int i) { return i == 0 ? master : i == 1 ? engine : effects; }
+    void load() {
+        std::ifstream f(path);
+        std::string k;
+        int v;
+        while (f >> k >> v) {
+            v = std::clamp(v, 0, 100);
+            if (k == "master") master = v;
+            else if (k == "engine") engine = v;
+            else if (k == "effects") effects = v;
+        }
+    }
+    void save() const {
+        std::ofstream f(path);
+        f << "master " << master << "\nengine " << engine << "\neffects " << effects << '\n';
+    }
+    void change(int i, int d) { int &v = at(i); v = std::clamp(v + d * 10, 0, 100); save(); }
+};
+
 }  // namespace tr

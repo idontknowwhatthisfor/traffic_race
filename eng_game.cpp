@@ -360,6 +360,9 @@ int main(int argc, char **argv) {
     fx.build(!opt.mute);
     highScores hs;
     hs.load();
+    soundSettings snd;
+    snd.load();
+    int soundRow = 0;  // the pause screen's selected slider
     hudKit hud{&window, &font, {}};
 
     enum class screen { menu, loading, run, paused };
@@ -368,6 +371,13 @@ int main(int argc, char **argv) {
     const int ROWS = 5;  // mode, vehicle, version, world, start
     game g;
     g.wheelieAssist = !opt.noWheelieControl;
+    // master through the listener, the engine on its stream, the effects through sfx
+    auto applySound = [&] {
+        sf::Listener::setGlobalVolume(static_cast<float>(snd.master));
+        fx.volume = snd.effects / 100.f;
+        if (g.pv && g.pv->audio) g.pv->audio->setVolume(static_cast<float>(snd.engine));
+    };
+    applySound();
     cameraRig cam;
     cam.mode = opt.camera;
     std::string loadError;
@@ -434,6 +444,16 @@ int main(int argc, char **argv) {
                     if (g.pv->audio) g.pv->audio->muted = scr == screen::paused || muted;
                 }
                 if (k->code == K::Enter && scr == screen::paused) { scr = screen::run; if (g.pv->audio) g.pv->audio->muted = muted; }
+                if (scr == screen::paused) {  // sound settings
+                    if (k->code == K::Up || k->code == K::W) soundRow = (soundRow + soundSettings::COUNT - 1) % soundSettings::COUNT;
+                    if (k->code == K::Down || k->code == K::S) soundRow = (soundRow + 1) % soundSettings::COUNT;
+                    int d = (k->code == K::Left || k->code == K::A) ? -1 : (k->code == K::Right || k->code == K::D) ? 1 : 0;
+                    if (d) {
+                        snd.change(soundRow, d);
+                        applySound();
+                        if (soundRow == 2) fx.play(fx.beepB, 70.f);  // a sample of the new level (the engine is silent while paused)
+                    }
+                }
                 if (k->code == K::C) cam.mode = (cam.mode + 1) % cameraRig::MODES;
                 if (k->code == K::M) { muted = !muted; fx.on = !muted; if (g.pv->audio) g.pv->audio->muted = muted; }
                 if (k->code == K::H) g.horn();
@@ -487,6 +507,7 @@ int main(int argc, char **argv) {
             ren.setEnvironment(*g.env);
             g.begin(opt.seed ? opt.seed : static_cast<std::uint32_t>(std::time(nullptr)));
             g.pv->startAudio(muted || !opt.screenshot.empty());
+            applySound();
             {
                 int keep = cam.mode;  // the camera choice carries over to the next run
                 cam = cameraRig{};
@@ -678,8 +699,24 @@ int main(int argc, char **argv) {
             }
             if (scr == screen::paused) {
                 hud.rect(0, 0, W, H, sf::Color(0, 0, 0, 120));
-                hud.text("PAUSED", W / 2, H / 2 - 60.f, 60, sf::Color::White, 0.5f, 3.f);
-                hud.text("P / Enter resume     R restart     Esc menu", W / 2, H / 2 + 20.f, 18, sf::Color(220, 220, 230), 0.5f, 1.f);
+                hud.text("PAUSED", W / 2, H / 2 - 150.f, 60, sf::Color::White, 0.5f, 3.f);
+                hud.text("P / Enter resume     R restart     Esc menu", W / 2, H / 2 - 70.f, 18, sf::Color(220, 220, 230), 0.5f, 1.f);
+                // sound settings
+                const float bx = W / 2 - 220.f, y0 = H / 2 - 20.f;
+                hud.rect(bx - 20.f, y0 - 40.f, 480.f, 40.f + soundSettings::COUNT * 40.f + 40.f, sf::Color(0, 0, 0, 150));
+                hud.text("SOUND", W / 2, y0 - 32.f, 18, sf::Color(255, 210, 60), 0.5f, 1.f);
+                for (int r = 0; r < soundSettings::COUNT; r++) {
+                    bool sel = r == soundRow;
+                    float y = y0 + r * 40.f;
+                    int v = snd.at(r);
+                    if (sel) hud.rect(bx - 10.f, y - 4.f, 460.f, 34.f, sf::Color(255, 210, 60, 50));
+                    sf::Color c = sel ? sf::Color(255, 220, 90) : sf::Color(225, 225, 235);
+                    hud.text(soundSettings::NAMES[r], bx, y, 18, c);
+                    hud.rect(bx + 120.f, y + 8.f, 220.f, 10.f, sf::Color(40, 44, 56, 220));
+                    hud.rect(bx + 120.f, y + 8.f, 2.2f * v, 10.f, sel ? sf::Color(255, 210, 60) : sf::Color(160, 170, 190));
+                    hud.text(std::to_string(v) + "%", bx + 440.f, y, 18, c, 1.f);
+                }
+                hud.text("Up/Down choose   Left/Right change", W / 2, y0 + soundSettings::COUNT * 40.f + 6.f, 14, sf::Color(200, 200, 210), 0.5f, 1.f);
             }
         }
         window.popGLStates();

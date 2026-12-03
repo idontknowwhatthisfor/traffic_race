@@ -42,6 +42,7 @@ elsewhere. The font comes from the simulator's folder too.
 | V | Bikes: wheelie control on / off (kept for later runs) |
 | M | Mute |
 | P / Esc | Pause / menu |
+| Up / Down, Left / Right (paused) | Sound settings: master, engine and effects volume, saved to `settings.txt` |
 | R | Restart |
 
 Menu: Up/Down pick a row, Left/Right change it (mode, vehicle, stock/tuned version, world), T toggles

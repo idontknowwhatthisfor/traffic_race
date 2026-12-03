@@ -9,6 +9,7 @@ struct sfx {
     std::vector<std::unique_ptr<sf::Sound>> voices;
     std::unique_ptr<sf::Sound> squeal;  // looped, its volume follows how hard the tyres slide
     bool on = true;
+    float volume = 1.f;  // the effects slider, 0..1
 
     static bool make(sf::SoundBuffer &b, const std::vector<float> &x) {
         std::vector<std::int16_t> s(x.size());
@@ -91,7 +92,7 @@ struct sfx {
             squeal = std::make_unique<sf::Sound>(squealB);
             squeal->setLooping(true);
         }
-        squeal->setVolume(70.f * std::min(amount, 1.f));
+        squeal->setVolume(70.f * std::min(amount, 1.f) * volume);
         squeal->setPitch(0.9f + 0.2f * std::min(amount, 1.f));
         if (squeal->getStatus() != sf::Sound::Status::Playing) squeal->play();
     }
@@ -101,7 +102,7 @@ struct sfx {
         voices.erase(std::remove_if(voices.begin(), voices.end(), [](const std::unique_ptr<sf::Sound> &s) { return s->getStatus() == sf::Sound::Status::Stopped; }), voices.end());
         if (voices.size() > 12) return;
         voices.push_back(std::make_unique<sf::Sound>(b));
-        voices.back()->setVolume(vol);
+        voices.back()->setVolume(vol * volume);
         voices.back()->setPitch(pitch);
         voices.back()->play();
     }

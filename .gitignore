@@ -7,6 +7,7 @@ core.*
 
 # written by the game at run time
 highscores.txt
+settings.txt
 shots/
 # --screenshot frames saved next to the game (the README's pictures live in docs/ and stay tracked)
 /*.png
