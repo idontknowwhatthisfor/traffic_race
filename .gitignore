@@ -1,0 +1,27 @@
+# build output
+/eng_game
+*.o
+*.dSYM/
+core
+core.*
+
+# written by the game at run time
+highscores.txt
+shots/
+# --screenshot frames saved next to the game (the README's pictures live in docs/ and stay tracked)
+/*.png
+
+# clangd / IDE indexes
+compile_commands.json
+.cache/
+.vscode/
+.idea/
+*.swp
+*~
+
+# macOS
+.DS_Store
+
+# Claude Code: personal settings and worktrees (shared .claude/settings.json stays tracked)
+.claude/settings.local.json
+.claude/worktrees/

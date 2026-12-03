@@ -1,0 +1,169 @@
+# ENG RACER
+
+An endless-highway traffic game in the spirit of the mobile game **Traffic Racer** (Soner Kara):
+weave through traffic as fast as you dare, overtake close for bonus points, drive on the wrong side in
+Two-Way mode, beat the clock in Time Trial. The difference: **every vehicle you can drive is one of
+the engines from `../engine_simulator`**, running its full physics (cylinder pressures, ECU, clutch,
+gearbox, the vehicle's mass, drag and tyres) at 40 kHz with its own synthesised engine sound. The
+speed you see on the dial comes from that simulation.
+
+![Endless, suburb](docs/endless_suburb.png)
+
+| | |
+|---|---|
+| ![Two-Way at night](docs/twoway_night.png) | ![A bike in the desert](docs/bike_desert.png) |
+| ![Menu](docs/menu.png) | |
+
+## Build and run
+
+You need what the engine simulator needs (SFML 3, a C++20 compiler), and the simulator built once,
+because the game loads its engine meshes (the firing order and cylinder geometry come from them):
+
+```bash
+make -C ../engine_simulator      # once: builds the simulator and its meshes
+make                             # builds ./eng_game
+./eng_game                       # menu
+```
+
+`ENGSIM=/path/to/engine_simulator make` (and `--engsim DIR` or `ENGSIM_DIR` at run time) point it
+elsewhere. The font comes from the simulator's folder too.
+
+## Controls
+
+| Key | |
+|---|---|
+| W / Up | Throttle (the real engine's pedal) |
+| S / Down / Space | Brake |
+| A / D or Left / Right | Steer across the lanes |
+| H | Horn |
+| C | Camera: chase, far, bumper, side (the side view shows wheelies best; kept between runs) |
+| T / Z / E / Q | Gearbox: cars automatic -> DCT -> manual with clutch, bikes automatic <-> manual / sport mode (in a car's manual: DCT <-> clutch) / shift up / down |
+| Left Shift | Clutch, in manual (see below) |
+| V | Bikes: wheelie control on / off (kept for later runs) |
+| M | Mute |
+| P / Esc | Pause / menu |
+| R | Restart |
+
+Menu: Up/Down pick a row, Left/Right change it (mode, vehicle, stock/tuned version, world), T toggles
+the tuned version, Enter starts.
+
+## Modes and scoring
+
+Modelled on Traffic Racer's rules:
+
+- **Endless**: four lanes one way. Points accrue with speed above 50 km/h; above 100 km/h the rate is
+  x1.5 (HIGH SPEED) and passing a car closely is a **near miss** (+100, or +200 for a **close call**
+  under 0.6 m), chained into combos up to x5 within 3 s. One crash ends the run.
+- **Two-Way**: two lanes each way. Driving in the oncoming lanes doubles the rate (OPPOSITE LANE x2)
+  and near misses with oncoming traffic are worth +100 more.
+- **Time Trial**: 60 s on the clock, +30 s at every 2 km checkpoint; your score is the distance.
+- **Free Ride**: no score, no game over: a crash costs you most of your speed.
+
+The traffic gets denser the further you go. Best scores per mode and vehicle are kept in
+`highscores.txt`. The slow Yamaha MX King 150 gets traffic and thresholds scaled to 62 % so it stays
+playable.
+
+## Handling
+
+The simulator moves the vehicle along the road; the sideways part is the game's (`handling()` in
+`game/game.hpp`):
+
+- **Steering ramp**: the keys are on/off, so the wheel turns in at a finite rate and returns to centre
+  faster. A tap nudges, a hold commits. At high speed the same input asks for less sideways speed.
+- **Grip limit**: the tyres push toward what the steering asks with a force capped by a friction
+  circle, mu x g, less what braking or accelerating already uses. Ask for more and they slide (with
+  less grip until the demand drops), the nose pushes wide and the tyres squeal. Mu comes from the
+  vehicle (`tyreGrip` in `game/models.hpp`: 1.0 for the cruiser and underbone up to 2.6 for the F1
+  car's downforce) times the world (Suburb 1.0, Night 0.92, Desert 0.85, Snow 0.5). The world's grip
+  also caps the brakes.
+- **Turning costs speed**: tyre scrub, much more while sliding, goes into the simulation as an
+  equivalent uphill grade, so the engine and gearbox feel it.
+- **Body motion**: a bike leans into the turn as far as its lateral acceleration needs; a car rolls out
+  of it. The nose dives under braking and squats under power (gear changes show), and the heading
+  follows the path on a spring, so a flick overshoots slightly.
+
+- **Wheelies** (bikes): the bike and rider pivot about the rear tyre. Drive force lifts the front
+  through the centre of mass's height and gravity holds it down, balanced so the front lifts at the
+  acceleration the simulator's wheelie control holds a bike to (about 1.05 g). With the control on
+  (the default) the front stays down. Switch it off with V and the strong bikes (S 1000 RR, H2,
+  Panigale V4, F4 RR) lift in 1st and 2nd at full throttle. Manual mode (T) and a downshift (Q), or
+  a slow corner, get you there. Tap the throttle to hold it and ease off or brake to bring it down.
+  It balances at about 46 degrees; beyond that gravity pulls it further up, and you can stand it vertical, but only the brake brings it back from there. Past 95 degrees it loops over, which is a crash (in Free Ride it only costs speed). Steering
+  is weak with the front up. A wheelie of a second or more scores 100 points a second, or 150 past
+  30 degrees. The RSV4, ZX-10R, MX King and Road Glide don't make enough drive force to lift it.
+
+**Manual and the clutch.** T switches to manual in the gear that suits the road speed. A car goes
+first to DCT (dual-clutch style, no pedal needed, the default manual) and with another T to the
+real manual, where Left Shift is the clutch for changing gear and pulling away (and stopping in gear
+without it stalls the engine); a third T is automatic again. The gauge says AUTO, DCT or MANUAL. Bikes shift with their quickshifter (the Road Glide and MX King
+clutchlessly), and the game works their clutch lever at low speed: in when stopped or rolling off,
+out once the revs are up, and down to 1st at a standstill. Hold Left Shift to work it yourself:
+rev it and let go for a launch (a wheelie, with the control off), or stall it. A stalled engine
+restarts as soon as the clutch is in or the box is in neutral. The GAS, BRAKE and CLUTCH bars at the lower
+left show the controls as the simulation has them (the clutch as pedal or lever travel), so you
+can watch the automatic, the DCT or the bikes' auto clutch work it too. The gearbox's refusals (a downshift
+that would over-rev, a gear that needs the clutch) pop up on screen. Wheelie control also watches
+the bike's pitch and rolls the throttle off as the front comes up, so a launch in 1st only pops it.
+
+`--test` prints the grip, the peak lateral acceleration, the time spent sliding and, for bikes, the
+wheelies. `--no-wheelie-control` starts with the control off, `--camera side` (or chase, far, bumper) picks the view, and `--floor-it` with it loops one over.
+
+## Vehicles and models
+
+All engines of the simulator (`./eng_game --list`), each with its tuned version where it has one:
+
+| Engine | Model |
+|---|---|
+| `inline4` (Honda Fit gearing) | hatchback |
+| `rs3` | sport hatch with wing |
+| `agera-r` | hypercar |
+| `lfa` | supercar |
+| `rb26` | coupe with wing |
+| `mustang-v6` | muscle car |
+| `ca2006` (F1 V8) | open-wheel single-seater |
+| `v4`, `rsv4`, `s1000rr`, `h2`, `zx10r`, `f4rr` | sport bike with rider (each its own colours) |
+| `mxking` | underbone |
+| `road-glide` | cruiser with batwing fairing and saddlebags |
+
+Traffic: hatchbacks, sedans, taxis, SUVs, pickups, vans, buses, box trucks, semis and motorbikes, in
+several colours. Traffic keeps its lane, follows (and brakes for) whatever is ahead, including you, and
+changes lanes with its indicators on first. All models are simple low-poly meshes built in code
+(`game/models.hpp`): boxes, slanted boxes, cylinders and blobs, no files.
+
+Worlds: Suburb, Desert, Snow and City Night (lit windows, street lamps, headlight pools on the road).
+
+## Testing
+
+```bash
+make test                                        # headless: 7 runs, cars and bikes in every mode
+./eng_game --vehicle h2 --tuned --mode twoway --test 60     # one headless run, printed
+./eng_game --vehicle lfa --screenshot out.png --at 10       # play 10 s on the autopilot, save a frame
+```
+
+`--test` drives a run with the built-in autopilot (it picks the lane with the most room, brakes in
+time and hugs the line for near misses) and checks that traffic never overlaps, the run moves, the
+engine makes sound and every frame's simulation fits in 1/60 s. `--autopilot` lets it drive in the
+window too; `--floor-it` drives flat out in a straight line (to see a crash).
+
+Checked on Linux (Ubuntu 24.04, SFML 3.0.2, Mesa under Xvfb): all 15 engines in stock and tuned
+form pass a headless run, and a full session was driven with simulated key presses (menu, start,
+throttle, steering, crash, pause). The game runs its simulation 10-30x faster than real time.
+Sound could not be listened to there (no audio device); the samples were measured instead.
+
+## Layout
+
+```
+eng_game.cpp      entry point: options, menu, the run loop, HUD, --test and --screenshot
+game/gfx.hpp      low-poly mesh building and fixed-function OpenGL drawing
+game/models.hpp   the 3D models: cars, trucks, bus, bikes and riders; which model each engine gets
+game/world.hpp    environments, scenery, road geometry, traffic and its driving
+game/player.hpp   the player's vehicle: the simulator's engineSim + engineSound + audio stream
+game/game.hpp     the rules: steering, scoring, near misses, collisions, modes, high scores
+game/draw.hpp     drawing the world, the vehicles and the chase camera
+game/sfx.hpp      synthesised crash, whoosh, horn and beeps
+```
+
+Like `engine_sim.cpp`, the game is one translation unit that includes the simulator's `src/` and
+`engines/all.hpp` (generated by the simulator's Makefile), so a new engine added to the simulator
+shows up in the game's menu after a rebuild (it gets a generic sedan or sport bike model until it has
+its own line in `playerModelFor`).
