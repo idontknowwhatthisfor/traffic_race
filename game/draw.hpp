@@ -162,13 +162,28 @@ struct worldRenderer {
     }
 
     // at night: pools of light on the road in front of each vehicle, additive
-    void headlightPool(float x, float zr, float heading, float len) {
+    void headlightPool(float x, float zr, float heading, float len, float widthScale = 1.f) {
         mesh m;
-        col c = rgb(255, 225, 150, 70);
-        // a trapezoid from just in front of the car, widening
-        vec3 n{0, 1, 0};
-        vec3 p[6] = {v3(-0.8f, 0.03f, 0.f), v3(0.8f, 0.03f, 0.f), v3(3.2f, 0.03f, len), v3(-0.8f, 0.03f, 0.f), v3(3.2f, 0.03f, len), v3(-3.2f, 0.03f, len)};
-        for (vec3 q : p) m.v.push_back({q.x, q.y, q.z, n.x, n.y, n.z, c.r, c.g, c.b, c.a});
+        const col c = rgb(255, 225, 150);
+        const float peak = 75.f;  // alpha in the middle of the beam
+        // a trapezoid from just in front of the car, widening, as a grid whose vertex alpha fades to
+        // zero at the sides and the far end (and in briefly at the bumper), so the edges are soft
+        const int NU = 10, NT = 12;
+        auto smooth = [](float e0, float e1, float x) {
+            float t = std::clamp((x - e0) / (e1 - e0), 0.f, 1.f);
+            return t * t * (3.f - 2.f * t);
+        };
+        auto vert = [&](int iu, int it) {
+            float u = -1.f + 2.f * iu / NU, t = float(it) / NT;
+            float hw = (1.0f + 2.8f * t) * widthScale;  // half width: 1.0 m at the bumper, 3.8 m at the far end (times widthScale)
+            float a = peak * (1.f - smooth(0.35f, 1.f, std::fabs(u))) * smooth(0.f, 0.08f, t) * (1.f - smooth(0.45f, 1.f, t));
+            return vtx{u * hw, 0.03f, t * len, 0, 1, 0, c.r, c.g, c.b, static_cast<unsigned char>(a)};
+        };
+        for (int it = 0; it < NT; it++)
+            for (int iu = 0; iu < NU; iu++) {
+                auto a = vert(iu, it), b = vert(iu + 1, it), cc = vert(iu + 1, it + 1), d = vert(iu, it + 1);
+                for (const auto &q : {a, b, cc, a, cc, d}) m.v.push_back(q);
+            }
         glDepthMask(GL_FALSE);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
@@ -257,7 +272,7 @@ struct worldRenderer {
         }
         bool braking = g.pv->brake || (g.ph != phase::play && g.ph != phase::countdown);
         drawVehicle(g.pmodel, g.px, 0.f, 0.f, g.yaw, g.lean, g.wheelA, g.steerVis, braking, 0, g.spin, g.pitch, g.wheelie);
-        if (env->night && g.pmodel.headlights) headlightPool(g.px, g.pmodel.L / 2, g.yaw, 34.f);
+        if (env->night && g.pmodel.headlights) headlightPool(g.px, g.pmodel.L / 2, g.yaw, 34.f, 2.f);  // the player's beam: two lanes wide
         end3D();
     }
 };
