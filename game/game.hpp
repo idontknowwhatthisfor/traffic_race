@@ -4,6 +4,7 @@
 #include "world.hpp"
 #include "player.hpp"
 #include "sfx.hpp"
+#include <array>
 #include <map>
 
 namespace tr {
@@ -12,6 +13,33 @@ struct controls {
     bool gas = false, brake = false;
     float steer = 0.f;  // -1 left .. +1 right
     bool clutch = false;  // the clutch held in (Left Shift): manual mode only
+};
+
+// the autopilot's tunables (--ap name=value,... sets them; see game::autopilot)
+struct apConfig {
+    float brakeFrac = 0.55f;    // share of the vehicle's brakes it plans with
+    float oncomingK = 1.2f;     // oncoming: room kept = closing speed x time to get out x this + 20 m
+    float horizon = 8.f;        // s: a lane clear for this long is as good as any
+    float switchGain = 0.6f;    // s more of clear road a lane must offer to move over
+    float laneCost = 0.25f;     // s per extra lane crossed
+    float oncomingCost = 1.f;   // s: two-way, the price of an oncoming lane
+    float behindMargin = 8.f;   // m kept to a faster car coming up behind, on top of its closing
+    float steerK = 2.f;         // 1/s: sideways speed asked for per metre off the line
+    float gasK = 1.3f;          // throttle only with this many times the room needed (+10 m)
+    float hugRange = 30.f;      // m: how far ahead a slower car beside us starts the hug toward the line
+    float hugGap = 0.7f;        // m of side clearance aimed for when passing it (a near miss is under 1.4 m)
+    float oncomingMinKmh = 110.f; // two-way: no move into an oncoming lane below this (x the vehicle's speed scale; slow = dense traffic, no way back)
+    float maxClosing = 30.f;    // m/s: no throttle while closing faster than this on a car ahead (same way) in our lane or one beside
+                                // it (traffic changes lanes in front of us whatever our speed)
+    float nearBonus = 1.f;      // s per slower car we will pass alongside soon (near misses score), up to 2
+    bool set(const std::string &name, float v) {
+        struct { const char *n; float *p; } f[] = {{"brakeFrac", &brakeFrac}, {"oncomingK", &oncomingK}, {"horizon", &horizon},
+            {"switchGain", &switchGain}, {"laneCost", &laneCost}, {"oncomingCost", &oncomingCost}, {"behindMargin", &behindMargin},
+            {"steerK", &steerK}, {"gasK", &gasK}, {"nearBonus", &nearBonus}, {"hugRange", &hugRange}, {"hugGap", &hugGap}, {"oncomingMinKmh", &oncomingMinKmh}, {"maxClosing", &maxClosing}};
+        for (auto &e : f)
+            if (name == e.n) { *e.p = v; return true; }
+        return false;
+    }
 };
 
 struct popup {
@@ -46,6 +74,7 @@ struct game {
     trafficSystem traffic;
     phase ph = phase::countdown;
     double pz = 0.0, z0 = 0.0;
+    mutable int apTarget = -1;  // the autopilot: the lane it is cutting across to (-1: none)
     float px = laneX(2), latV = 0.f, yaw = 0.f, lean = 0.f, steerVis = 0.f, wheelA = 0.f;
     // handling (see update): the steering as the wheel sees it, the tyres' grip, the accelerations
     // the body feels, and the body's heading and pitch springs
@@ -98,7 +127,7 @@ struct game {
         st = {};
         pops.clear();
         combo = 0; comboT = 0.f; crashT = 0.f; shake = 0.f; spin = spinV = 0.f;
-        px = laneX(2); latV = 0.f; yaw = 0.f; lean = 0.f;
+        px = laneX(2); latV = 0.f; apTarget = -1; apChanges = apCuts = apAborts = 0; yaw = 0.f; lean = 0.f;
         steerIn = aLat = aLong = gripUse = slide = 0.f;
         sliding = false;
         yawRate = pitch = pitchRate = 0.f;
@@ -140,66 +169,197 @@ struct game {
         return std::clamp(l, 0, LANES - 1);
     }
 
-    // the autopilot (demo, tests): takes the lane with the most room ahead, brakes in time when
-    // boxed in. Room is measured to the first vehicle ahead in a lane, against how fast we close on it.
+    // the autopilot (demo, tests). Each lane is judged by time: how long we could keep our speed in
+    // it before having to brake, looking at every vehicle ahead in it (not only the first: one closing
+    // on a slower one ahead counts at that one's speed), capped at a horizon. It moves to the lane
+    // worth the most, cutting across several at once when every lane crossed stays clear for as long
+    // as the move takes at this speed, and finishes a move it started unless it really closes.
+    apConfig ap;
+    mutable int apChanges = 0, apCuts = 0, apAborts = 0;  // for the tests
+    static constexpr float AP_LOOK = 540.f;  // traffic spawns up to ~520 m ahead
     struct laneRoom {
-        float dist = 400.f, closing = 0.f;
-        bool blocked = false;  // something alongside: can't move there
+        float dist = AP_LOOK, closing = 0.f, need = 0.f;  // the vehicle with the least slack (the brakes)
+        float time = 0.f;       // s we can keep our speed in this lane, up to the horizon
+        bool oncoming = false;  // that vehicle comes toward us: braking alone won't clear it
+        bool blocked = false;   // something alongside, or coming up fast behind: can't move there
+        bool alongside = false; // something right beside us: can't move there even to escape
+        float slack() const { return dist - need; }
     };
-    laneRoom roomIn(int lane, float v) const {
+    // the brakes we plan with: the vehicle's own (capped by the road's grip, see setGrip), with a margin
+    float apDecel() const { return ap.brakeFrac * static_cast<float>(pv->sim.drive.P.brakeDecel); }
+    float stopDist(float closing) const { return closing > 0.f ? closing * closing / (2.f * apDecel()) + closing * 0.5f + 6.f : 6.f; }
+    // the sideways speed full steering asks for (handling), and so how long moving dx across takes
+    float latCap(float v) const {
+        return (pv->isBike() ? 5.5f : 4.6f) * std::clamp(v / 14.f, 0.f, 1.f) / (1.f + std::max(v - 25.f, 0.f) / 150.f);
+    }
+    float moveTime(float dx, float v) const { return std::fabs(dx) / std::max(latCap(v), 0.5f) + 0.4f; }
+    // the distance we need to a vehicle: to brake down to its speed, or for an oncoming one (which
+    // keeps coming however hard we brake) whichever is more, braking or the time to get out of its lane
+    float needFor(float closing, bool oncoming, float v) const {
+        float n = stopDist(closing);
+        return oncoming ? std::max(n, closing * moveTime(LANE_W, v) * ap.oncomingK + 20.f) : n;
+    }
+    // mine: the lane we are centred in (nothing can be alongside there). occupied: one we are partly
+    // in already, where a car coming up behind no longer blocks it, only what is beside us does.
+    // tBehind: how long we will be moving into it, for a faster car coming up from behind.
+    laneRoom roomIn(int lane, float v, bool mine, bool occupied, float tBehind) const {
+        return roomAt(laneX(lane), 0.9f, v, mine, occupied, tBehind);
+    }
+    // the same for a strip of road centred at x: what is within margin of touching us there
+    laneRoom roomAt(float x, float margin, float v, bool mine, bool occupied, float tBehind) const {
         laneRoom r;
+        struct ahead { float gap, v; bool oncoming; };
+        ahead a[64];
+        int n = 0;
+        float least = 1e9f;
         for (const trafficCar &t : traffic.cars) {
-            if (std::fabs(t.x - laneX(lane)) > LANE_W * 0.5f + t.model->W / 2 + halfW() - 0.3f) continue;
+            // in the lane: it would touch us driving down the lane's middle (with a margin for hugging the line)
+            // where it is, the lane it is sliding into and the one it is indicating for all count
+            float reach = t.model->W / 2 + halfW() + margin;
+            bool near = std::fabs(t.x - x) < reach || (!t.wrecked && (std::fabs(laneX(t.lane) - x) < reach || std::fabs(laneX(t.toLane) - x) < reach));
+            if (!near) continue;
             float rel = static_cast<float>(t.z - pz);
             float gap = std::fabs(rel) - t.model->L / 2 - halfL();
-            if (gap < 3.f) { r.blocked = true; continue; }
-            if (rel < 0.f) {
-                // behind us: only a problem if it is faster and close
-                if (t.dir > 0 && t.v > v && gap < 15.f) r.blocked = true;
-                continue;
+            if (rel < 0.f || gap < 3.f) {
+                if (!mine && gap < 3.f) r.blocked = r.alongside = true;
+                if (!occupied && t.dir > 0 && t.v > v && gap < (t.v - v) * tBehind + ap.behindMargin) r.blocked = true;
+                if (rel < 0.f) continue;
             }
             float closing = t.dir > 0 ? v - t.v : v + t.v;
-            if (gap < r.dist) { r.dist = gap; r.closing = closing; }
+            float need = needFor(closing, t.dir < 0, v);
+            if (gap - need < least) { least = gap - need; r.dist = gap; r.closing = closing; r.need = need; r.oncoming = t.dir < 0; }
+            if (n < 64) a[n++] = {gap, t.v, t.dir < 0};
         }
+        // the time: nearest first, but a car's speed is the slowest it will catch up with in the horizon
+        std::sort(a, a + n, [](const ahead &p, const ahead &q) { return p.gap < q.gap; });
+        float H = ap.horizon, tmin = H, vNext = 1e9f, gNext = 0.f;
+        for (int i = n - 1; i >= 0; i--) {
+            float closing;
+            if (a[i].oncoming) closing = v + a[i].v;
+            else {
+                float ve = a[i].v;
+                if (vNext < ve && gNext - a[i].gap < (ve - vNext) * H) ve = vNext;
+                vNext = ve; gNext = a[i].gap;
+                closing = v - ve;
+            }
+            if (closing > 0.05f) tmin = std::min(tmin, (a[i].gap - needFor(closing, a[i].oncoming, v)) / closing);
+        }
+        r.time = std::max(tmin, -H);
         return r;
     }
-    static float stopDist(float closing) { return closing > 0.f ? closing * closing / (2.f * 5.5f) + closing * 0.5f + 6.f : 6.f; }
     controls autopilot() const {
         controls c;
         float v = static_cast<float>(pv->speed());
         int cur = laneOf(px);
-        laneRoom here = roomIn(cur, v);
-        auto score = [&](const laneRoom &r, int lane) {
-            if (r.blocked) return -1e9f;
-            float s = r.dist - stopDist(r.closing) * 1.5f;
-            if (traffic.dirOf(lane) < 0) s -= 80.f;  // two-way: oncoming lanes only when worth it
+        int occLo = laneOf(px - halfW() - 0.3f), occHi = laneOf(px + halfW() + 0.3f);
+        std::array<laneRoom, LANES> room;
+        std::array<float, LANES> tReach;  // s until we are in (or through) each lane
+        for (int l = 0; l < LANES; l++) {
+            tReach[l] = moveTime(laneX(l) - px, v);
+            room[l] = roomIn(l, v, l == cur, l >= occLo && l <= occHi, tReach[l] + 1.f);
+        }
+        // near-miss chances: slower cars ahead we will pass within the horizon count for the lanes beside them
+        std::array<int, LANES> chances{};
+        if (ap.nearBonus > 0.f && v * 3.6f > hsKmh * 0.9f)
+            for (const trafficCar &t : traffic.cars) {
+                float rel = static_cast<float>(t.z - pz);
+                if (t.dir < 0 || t.wrecked || rel < 5.f || t.v > v - 3.f || rel > (v - t.v) * ap.horizon) continue;
+                int tl = laneOf(t.x);
+                if (tl > 0) chances[tl - 1]++;
+                if (tl < LANES - 1) chances[tl + 1]++;
+            }
+        auto value = [&](int l) {
+            if (room[l].blocked) return -1e9f;
+            float s = room[l].time - ap.laneCost * static_cast<float>(std::abs(l - cur)) + ap.nearBonus * static_cast<float>(std::min(chances[l], 2));
+            if (traffic.dirOf(l) < 0) s -= ap.oncomingCost;  // two-way: oncoming lanes only when worth it
             return s;
         };
+        auto step = [&](int to) { return to > cur ? 1 : -1; };
+        auto pathOpen = [&](int to, bool escape = false) {
+            for (int l = cur + step(to); l != to + step(to); l += step(to))
+                if (escape ? room[l].alongside : room[l].blocked) return false;
+            return true;
+        };
+        bool danger = room[cur].oncoming && room[cur].slack() < 0.f;  // oncoming, too close in our lane
+        // a lane we only cross (not stay in) needs to stay clear just for the time we are in it
+        auto ttc = [&](int l) { return std::max(room[l].dist, 0.f) / std::max(room[l].closing, 0.5f); };  // s to contact
+        auto crossOk = [&](int l) { return room[l].dist - 6.f > std::max(room[l].closing, 0.f) * (tReach[l] + 0.5f); };
+        // a new move: the target must stay clear for longer than the move takes and every lane crossed
+        // for as long as we are in it. A move under way is only given up when it really closes.
+        auto reachable = [&](int to, bool underWay) {
+            if (underWay) {
+                // keep going unless the lanes ahead of the move are worse than staying put
+                if (!pathOpen(to, true)) return false;
+                for (int l = cur + step(to); l != to; l += step(to))
+                    if (!crossOk(l)) return false;
+                return room[to].slack() > std::min(0.f, room[cur].slack());
+            }
+            if (!pathOpen(to)) return false;
+            if (traffic.dirOf(to) < 0 && v * 3.6f < ap.oncomingMinKmh * speedScale) return false;
+            if (room[to].slack() <= 5.f || room[to].time < tReach[to] + 0.5f) return false;
+            for (int l = cur + step(to); l != to; l += step(to))
+                if (!crossOk(l)) return false;
+            return true;
+        };
         int target = cur;
-        float best = score(here, cur);
-        for (int d : {-1, 1}) {
-            int l = cur + d;
-            if (l < 0 || l >= LANES) continue;
-            laneRoom r = roomIn(l, v);
-            float sc = score(r, l);
-            if (sc > best + 25.f && r.dist > stopDist(r.closing) + 5.f) { best = sc; target = l; }
+        if (apTarget >= 0 && apTarget != cur) {
+            if (reachable(apTarget, true)) target = apTarget;
+            else apAborts++;
         }
+        float best = value(target);
+        for (int l = 0; l < LANES; l++)
+            if (l != target && value(l) > best + ap.switchGain && reachable(l, false)) { best = value(l); target = l; }
+        // oncoming traffic too close in our lane: braking won't save it, so get out, to the best lane
+        // not blocked alongside even if it is tight there (the brakes deal with that)
+        if (target == cur && danger) {
+            float bv = -1e30f;
+            for (int l = 0; l < LANES; l++) {
+                // only somewhere safer: more time before we would hit something there than here, and
+                // more than the move takes
+                if (l == cur || !pathOpen(l, true) || ttc(l) < std::max(ttc(cur) + 0.5f, tReach[l] + 0.5f)) continue;
+                bool crossing = true;
+                for (int m = cur + step(l); m != l; m += step(l)) crossing = crossing && crossOk(m);
+                if (!crossing) continue;
+                float vl = room[l].slack() > 0.f ? 1e6f + value(l) : room[l].slack();
+                if (vl > bv) { bv = vl; target = l; }
+            }
+        }
+        if (target != cur && target != apTarget) {
+            apChanges++;
+            if (std::abs(target - cur) >= 2) apCuts++;
+        }
+        apTarget = target != cur ? target : -1;
         // overtaking: hug the line toward a slower car alongside for a near miss
         float aim = laneX(target);
         if (target == cur && v * 3.6f > hsKmh)
             for (const trafficCar &t : traffic.cars) {
                 float rel = static_cast<float>(t.z - pz);
                 int tl = laneOf(t.x);
-                if (t.dir > 0 && std::abs(tl - cur) == 1 && rel > 0.f && rel < 30.f && t.v < v - 3.f) {
-                    aim += (t.x > px ? 1.f : -1.f) * (t.model->W > 2.2f ? 0.5f : 0.8f);
+                if (t.dir > 0 && std::abs(tl - cur) == 1 && rel > 0.f && rel < ap.hugRange && t.v < v - 3.f) {
+                    // pass it with hugGap of clearance, but stay mostly in our lane
+                    float side = t.x > px ? 1.f : -1.f;
+                    float want = t.x - side * (t.model->W / 2 + halfW() + ap.hugGap);
+                    aim = std::clamp(want, laneX(cur) - 1.3f, laneX(cur) + 1.3f);
                     break;
                 }
             }
-        c.steer = std::clamp((aim - px) * 0.9f - latV * 0.25f, -1.f, 1.f);
-        float sd = stopDist(here.closing);
-        c.gas = here.dist > sd * 1.6f + 10.f;
-        c.brake = here.dist < sd;
-        if (pv->kmh() > 260.0 && here.dist < 200.f) c.gas = false;  // very fast cars: keep some margin
+        // the steering asks for a sideways speed (see handling) in proportion to how far off the line
+        // we are, so a long cut runs at full sideways speed and eases in at the end without overshooting
+        c.steer = std::clamp(ap.steerK * (aim - px) / std::max(latCap(v), 0.5f), -1.f, 1.f);
+        // the speed: set by what is in our path, where we are and where we are steering to (and during
+        // a move the next lane we go into), not by a car beside us we are passing close
+        laneRoom path = roomAt(px, 0.4f, v, true, true, 0.f);
+        const laneRoom *br = &path;
+        laneRoom toward = roomAt(aim, 0.4f, v, true, true, 0.f);
+        auto consider = [&](const laneRoom &r) { if (r.slack() < br->slack()) br = &r; };
+        consider(toward);
+        if (target != cur) consider(room[cur + step(target)]);
+        c.gas = br->dist > br->need * ap.gasK + 10.f;
+        c.brake = br->dist < br->need;
+        if (danger && target != cur && v < 14.f) { c.brake = false; c.gas = true; }  // escaping: speed to steer out with
+        if (pv->kmh() > 260.0 && br->dist < 200.f) c.gas = false;  // very fast cars: keep some margin
+        for (int l = std::max(cur - 1, 0); l <= std::min(cur + 1, LANES - 1) && c.gas; l++)
+            if (!room[l].oncoming && room[l].closing > ap.maxClosing && room[l].dist < stopDist(room[l].closing) * 1.5f) c.gas = false;
         if (wheelie > 0.35f || (wheelie > 0.2f && wheelieRate > 0.6f)) c.gas = false;  // ride a wheelie, don't loop it
         return c;
     }
@@ -225,7 +385,7 @@ struct game {
         if (sliding) avail *= 0.85f;
         avail = std::max(avail, 0.2f * muG);  // some steering is always left
         if (wheelie > 0.05f) avail *= 0.35f;  // front wheel in the air: only the rear tyre and body lean
-        float cap = (bike ? 5.5f : 4.6f) * std::clamp(v / 14.f, 0.f, 1.f) / (1.f + std::max(v - 25.f, 0.f) / 150.f);
+        float cap = latCap(v);
         float want = (steerIn * cap - latV) * (bike ? 3.2f : 3.f);
         if (!live) want = -latV * 3.f;  // crashed: the car just runs out of sideways speed
         gripUse = std::fabs(want) / avail;

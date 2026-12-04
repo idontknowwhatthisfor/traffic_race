@@ -142,10 +142,17 @@ make test                                        # headless: 7 runs, cars and bi
 ./eng_game --vehicle lfa --screenshot out.png --at 10       # play 10 s on the autopilot, save a frame
 ```
 
-`--test` drives a run with the built-in autopilot (it picks the lane with the most room, brakes in
-time and hugs the line for near misses) and checks that traffic never overlaps, the run moves, the
-engine makes sound and every frame's simulation fits in 1/60 s. `--autopilot` lets it drive in the
-window too; `--floor-it` drives flat out in a straight line (to see a crash).
+`--test` drives a run with the built-in autopilot and checks that traffic never overlaps, the run
+moves, the engine makes sound and every frame's simulation fits in 1/60 s. `--autopilot` lets it
+drive in the window too; `--floor-it` drives flat out in a straight line (to see a crash).
+
+The autopilot judges each lane by how long it could keep its speed there, looking at every vehicle
+ahead (a car closing on a slower one counts at that one's speed), and cuts across several lanes at
+once when every lane crossed stays clear for as long as the move takes. It brakes with the
+vehicle's own brakes for whatever is in its path, counts cars that are indicating or sliding into a
+lane, gets out of the way of oncoming traffic rather than braking for it, and passes slower cars
+close for near misses. Its tunables (`apConfig` in `game/game.hpp`) can be set per run, e.g.
+`--ap gasK=1.3,hugGap=0.7`; the defaults were picked from headless sweeps over 24-seed, 90 s runs.
 
 Checked on Linux (Ubuntu 24.04, SFML 3.0.2, Mesa under Xvfb): all 15 engines in stock and tuned
 form pass a headless run, and a full session was driven with simulated key presses (menu, start,

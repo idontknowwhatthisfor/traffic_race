@@ -51,6 +51,7 @@ struct gameOptions {
     bool floorIt = false;       // scripted: flat out, straight ahead (to see a crash)
     int camera = 0;             // 0 chase, 1 far, 2 bumper, 3 side (C in the game)
     bool noWheelieControl = false;  // start with the bike's wheelie control off (V in the game)
+    apConfig ap;                // the autopilot's tunables (--ap name=value,...)
 };
 
 static gameMode parseMode(const std::string &s) {
@@ -99,6 +100,17 @@ static gameOptions parseOptions(int argc, char **argv) {
         } else if (a == "--list") o.list = true;
         else if (a == "--floor-it") o.floorIt = true;
         else if (a == "--no-wheelie-control") o.noWheelieControl = true;
+        else if (a == "--ap") {
+            std::string s = next();
+            for (std::size_t p = 0; p < s.size();) {
+                std::size_t e = s.find(',', p);
+                std::string kv = s.substr(p, e == std::string::npos ? std::string::npos : e - p);
+                std::size_t q = kv.find('=');
+                if (q == std::string::npos || !o.ap.set(kv.substr(0, q), std::stof(kv.substr(q + 1))))
+                    throw std::runtime_error("bad --ap setting " + kv);
+                p = e == std::string::npos ? s.size() : e + 1;
+            }
+        }
         else if (a == "--camera") {
             std::string c = next();
             o.camera = c == "chase" ? 0 : c == "far" ? 1 : c == "bumper" ? 2 : c == "side" ? 3 : -1;
@@ -128,6 +140,7 @@ static int headlessTest(const gameOptions &o) {
     trafficCatalogue cat;
     cat.build();
     game g;
+    g.ap = o.ap;
     g.mode = o.mode;
     g.env = &environments()[o.env];
     g.cat = &cat;
@@ -183,6 +196,8 @@ static int headlessTest(const gameOptions &o) {
     if (g.pv->isBike())
         std::printf("wheelies: control %s, %.1f s with the front up, highest %.0f deg (loops over past %.0f), %d loop-out(s)\n",
                     g.pv->sim.drive.wheelieControl ? "on" : "off", g.st.wheelieTime, g.st.maxWheelie * 57.2958, game::WHEELIE_LOOP * 57.2958, g.st.loopOuts);
+    if (!o.floorIt)
+        std::printf("autopilot: %d lane changes (%d across 2+ lanes), %d moves given up\n", g.apChanges, g.apCuts, g.apAborts);
     std::printf("handling: tyre grip mu %.2f (brakes %.1f m/s^2), peak lateral %.1f m/s^2 (%.2f g), sliding %.1f s\n", g.mu,
                 g.pv->sim.drive.P.brakeDecel, peakLat, peakLat / 9.81, slideTime);
     double rms = g.pv->soundCount ? std::sqrt(g.pv->soundSq / g.pv->soundCount) : 0.0;
@@ -319,7 +334,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "%s\nusage: eng_game [--engsim DIR] [--vehicle ID] [--tuned] [--mode endless|twoway|timetrial|free]\n"
                              "                [--world suburb|desert|snow|night] [--mute] [--autopilot] [--size WxH]\n"
                              "                [--screenshot out.png [--at seconds]] [--test seconds [--seed n]] [--list]\n"
-                             "                [--floor-it] [--no-wheelie-control] [--camera chase|far|bumper|side]\n", ex.what());
+                             "                [--floor-it] [--no-wheelie-control] [--camera chase|far|bumper|side] [--ap name=value,...]\n", ex.what());
         return 1;
     }
     if (opt.list) {
@@ -370,6 +385,7 @@ int main(int argc, char **argv) {
     int menuRow = 4;
     const int ROWS = 5;  // mode, vehicle, version, world, start
     game g;
+    g.ap = opt.ap;
     g.wheelieAssist = !opt.noWheelieControl;
     // master through the listener, the engine on its stream, the effects through sfx
     auto applySound = [&] {
