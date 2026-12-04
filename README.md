@@ -36,13 +36,14 @@ elsewhere. The font comes from the simulator's folder too.
 | S / Down / Space | Brake |
 | A / D or Left / Right | Steer across the lanes |
 | H | Horn |
-| C | Camera: chase, far, bumper, side (the side view shows wheelies best; kept between runs) |
+| C | Camera: chase, far, bumper (on the hood, facing wherever the vehicle faces, rolling with a bike's lean), side (turns with the vehicle; shows wheelies best). Kept between runs |
 | T / Z / E / Q | Gearbox: cars automatic -> DCT -> manual with clutch, bikes automatic <-> manual / sport mode (in a car's manual: DCT <-> clutch) / shift up / down |
-| Left Shift | Clutch, in manual (see below) |
+| Left Shift | Handbrake: locks the rear wheels to slide on purpose (see Handling) |
+| Alt / Option | Clutch, in manual (see below) |
 | V | Bikes: wheelie control on / off (kept for later runs) |
 | M | Mute |
 | P / Esc | Pause / menu |
-| Up / Down, Left / Right (paused) | Sound settings: master, engine and effects volume, saved to `settings.txt` |
+| Up / Down, Left / Right (paused) | Settings: master, engine and effects volume, and the steering (assisted or manual), saved to `settings.txt` |
 | R | Restart |
 
 Menu: Up/Down pick a row, Left/Right change it (mode, vehicle, stock/tuned version, world), T toggles
@@ -55,9 +56,14 @@ Modelled on Traffic Racer's rules:
 - **Endless**: four lanes one way. Points accrue with speed above 50 km/h; above 100 km/h the rate is
   x1.5 (HIGH SPEED) and passing a car closely is a **near miss** (+100, or +200 for a **close call**
   under 0.6 m), chained into unlimited combos within 3 s. One crash ends the run.
-- **Two-Way**: two lanes each way. Driving in the oncoming lanes doubles the rate (OPPOSITE LANE x2)
-  and near misses with oncoming traffic are worth +100 more.
+- **Two-Way**: two lanes each way. Driving against the traffic in your lane doubles the rate (OPPOSITE
+  LANE x2): an oncoming lane going up the road, or one of your own lanes going back down it. Near
+  misses with oncoming traffic are worth +100 more.
 - **Time Trial**: 60 s on the clock, +30 s at every 2 km checkpoint; your score is the distance.
+
+Speeds and distances for scoring are measured along the road: driving back down it (or across it)
+scores nothing, the distance is the furthest you have got, and near misses count cars passing you
+the way you are going.
 - **Free Ride**: no score, no game over: a crash costs you most of your speed.
 
 The traffic gets denser the further you go. Best scores per mode and vehicle are kept in
@@ -69,8 +75,25 @@ playable.
 The simulator moves the vehicle along the road; the sideways part is the game's (`handling()` in
 `game/game.hpp`):
 
-- **Steering ramp**: the keys are on/off, so the wheel turns in at a finite rate and returns to centre
-  faster. A tap nudges, a hold commits. At high speed the same input asks for less sideways speed.
+- **Steering**: a bicycle model. The keys are on/off, so the front wheels turn in at a finite rate and
+  return to centre faster. Their angle turns the car at v tan(angle) / wheelbase, so holding a key
+  keeps turning it further, and letting go leaves it pointing where it got to: steer back to
+  straighten up. Full lock (about 34 degrees for a car, 26 for a bike) is there at parking speeds; at
+  speed the keys give just the angle the tyres' free grip can hold (95% of it, as the driver last
+  felt it, following changes over about 0.3 s), so holding a key turns as hard as possible without
+  sliding. Grip that goes faster than that (braking or flooring it mid-turn, a wheelie) still breaks
+  the tyres loose, and in a slide the steering eases off enough to catch it.
+  **Manual steering** (pause screen) drops that matching: full lock is full lock at any speed, so
+  a tap at speed is already more than the tyres can hold.
+- **Handbrake** (Left Shift): locks the rear wheels. They brake and slide, so the tail swings out with
+  the steering and the car points off its path while its tyres drag the path round after it (a
+  drift). Let go and the drift holds while you hold the steering (settling near 45 degrees at full
+  lock) and straightens as the front tyres pull it in, faster with opposite lock. The car can turn all the way round and drive back down the road; at walking pace full lock
+  turns it in a circle about 8 m across. The guard rails are walls: hitting one at an angle costs the
+  speed going into it and lines the car up along it, facing up or down the road, whichever is nearer,
+  with a bang and a burst of sparks. Pressing on along it grinds (a scraping sound, a stream of
+  sparks, about 0.5 g of drag). The traffic around you follows the way you are going: going back
+  down the road, it is kept and spawned ahead of you there.
 - **Grip limit**: the tyres push toward what the steering asks with a force capped by a friction
   circle, mu x g, less what braking or accelerating already uses. Ask for more and they slide (with
   less grip until the demand drops), the nose pushes wide and the tyres squeal. Mu comes from the
@@ -95,10 +118,10 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
 
 **Manual and the clutch.** T switches to manual in the gear that suits the road speed. A car goes
 first to DCT (dual-clutch style, no pedal needed, the default manual) and with another T to the
-real manual, where Left Shift is the clutch for changing gear and pulling away (and stopping in gear
+real manual, where Alt (Option on a Mac) is the clutch for changing gear and pulling away (and stopping in gear
 without it stalls the engine); a third T is automatic again. The gauge says AUTO, DCT or MANUAL. Bikes shift with their quickshifter (the Road Glide and MX King
 clutchlessly), and the game works their clutch lever at low speed: in when stopped or rolling off,
-out once the revs are up, and down to 1st at a standstill. Hold Left Shift to work it yourself:
+out once the revs are up, and down to 1st at a standstill. Hold Alt to work it yourself:
 rev it and let go for a launch (a wheelie, with the control off), or stall it. A stalled engine
 restarts as soon as the clutch is in or the box is in neutral. The GAS, BRAKE and CLUTCH bars at the lower
 left show the controls as the simulation has them (the clutch as pedal or lever travel), so you

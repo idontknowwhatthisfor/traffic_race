@@ -328,11 +328,15 @@ struct trafficSystem {
         float halfL, halfW, v;
     };
 
-    void update(float dt, double pz, float pv, const obstacle &player, float density, double startZ = -1e18) {
+    // travel: which way the player is going along the road (-1: back down it). The window of traffic
+    // kept follows it: far the way it goes, a little behind (more going backwards, where the chase
+    // camera still looks up the road)
+    void update(float dt, double pz, float pv, const obstacle &player, float density, double startZ = -1e18, int travel = 1) {
+        double back = travel > 0 ? 120.0 : 480.0, ahead = 700.0;  // m behind and ahead, along the travel
         // despawn far behind or far ahead
         cars.erase(std::remove_if(cars.begin(), cars.end(), [&](const trafficCar &c) {
-                       double rel = c.z - pz;
-                       return rel < -120.0 || rel > 700.0 || (c.wrecked && rel < -40.0);
+                       double rel = (c.z - pz) * travel;
+                       return rel < -back || rel > ahead || (c.wrecked && rel < -40.0);
                    }), cars.end());
         // spawn to keep the density
         int target = static_cast<int>(density);
@@ -341,10 +345,11 @@ struct trafficSystem {
             int dir = dirOf(lane);
             float est = laneSpeed(lane, trafficKind::sedan);
             double z;
-            if (dir > 0 && est > pv + 4.f) z = pz - 110.0;  // faster than the player: it comes from behind
+            if (travel < 0) z = pz - uni(430.f, 520.f);  // going back down the road: they appear ahead of us there
+            else if (dir > 0 && est > pv + 4.f) z = pz - 110.0;  // faster than the player: it comes from behind
             else z = pz + uni(430.f, 520.f);
             if (z < startZ) continue;
-            if (dir > 0 && est > pv + 4.f && std::fabs(player.x - laneX(lane)) < LANE_W) continue;  // never spawn right behind the player
+            if (travel > 0 && dir > 0 && est > pv + 4.f && std::fabs(player.x - laneX(lane)) < LANE_W) continue;  // never spawn right behind the player
             spawn(lane, z, pv);
         }
         for (trafficCar &c : cars) {

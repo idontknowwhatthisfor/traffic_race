@@ -384,7 +384,8 @@ int main(int argc, char **argv) {
     hs.load();
     soundSettings snd;
     snd.load();
-    int soundRow = 0;  // the pause screen's selected slider
+    int soundRow = 0;  // the pause screen's selected row: the sound sliders, then the steering
+    const int PAUSE_ROWS = soundSettings::COUNT + 1;
     hudKit hud{&window, &font, {}};
 
     enum class screen { menu, loading, run, paused };
@@ -468,10 +469,14 @@ int main(int argc, char **argv) {
                 }
                 if (k->code == K::Enter && scr == screen::paused) { scr = screen::run; if (g.pv->audio) g.pv->audio->muted = muted; }
                 if (scr == screen::paused) {  // sound settings
-                    if (k->code == K::Up || k->code == K::W) soundRow = (soundRow + soundSettings::COUNT - 1) % soundSettings::COUNT;
-                    if (k->code == K::Down || k->code == K::S) soundRow = (soundRow + 1) % soundSettings::COUNT;
+                    if (k->code == K::Up || k->code == K::W) soundRow = (soundRow + PAUSE_ROWS - 1) % PAUSE_ROWS;
+                    if (k->code == K::Down || k->code == K::S) soundRow = (soundRow + 1) % PAUSE_ROWS;
                     int d = (k->code == K::Left || k->code == K::A) ? -1 : (k->code == K::Right || k->code == K::D) ? 1 : 0;
-                    if (d) {
+                    if (d && soundRow == soundSettings::COUNT) {  // the steering: assisted <-> manual
+                        snd.manualSteer = !snd.manualSteer;
+                        snd.save();
+                        g.manualSteer = snd.manualSteer;
+                    } else if (d) {
                         snd.change(soundRow, d);
                         applySound();
                         if (soundRow == 2) fx.play(fx.beepB, 70.f);  // a sample of the new level (the engine is silent while paused)
@@ -504,7 +509,8 @@ int main(int argc, char **argv) {
             in.gas = held(K::W) || held(K::Up);
             in.brake = held(K::S) || held(K::Down) || held(K::Space);
             in.steer = (held(K::D) || held(K::Right) ? 1.f : 0.f) - (held(K::A) || held(K::Left) ? 1.f : 0.f);
-            in.clutch = held(K::LShift);
+            in.clutch = held(K::LAlt) || held(K::RAlt);
+            in.handbrake = held(K::LShift);
         }
 
         // ---- loading: set up a run (blocking, a second or two)
@@ -527,6 +533,7 @@ int main(int argc, char **argv) {
             g.cat = &cat;
             g.fx = &fx;
             g.pmodel = playerModelFor(list[vIdx]->id, t->bike);
+            g.manualSteer = snd.manualSteer;
             ren.setEnvironment(*g.env);
             g.begin(opt.seed ? opt.seed : static_cast<std::uint32_t>(std::time(nullptr)));
             g.pv->startAudio(muted || !opt.screenshot.empty());
@@ -554,6 +561,7 @@ int main(int argc, char **argv) {
         }
 
         fx.setSqueal(scr == screen::run && g.pv ? g.slide * (g.pv->isBike() ? 0.5f : 1.f) : 0.f);
+        fx.setScrape(scr == screen::run && g.pv ? g.scrape : 0.f);
 
         // ---- draw
         window.clear(sfc(environments()[envIdx].skyHorizon));
@@ -618,8 +626,8 @@ int main(int argc, char **argv) {
         // the run
         cam.follow(g, dt);
         mat4 proj = mirror * perspective(cam.fov * PI / 180.f, aspect, 0.3f, 900.f);
-        mat4 view = lookAt(cam.eye, cam.target, v3(0, 1, 0));
-        ren.drawGame(g, proj, view, cam.eye, static_cast<int>(ws.x), static_cast<int>(ws.y));
+        mat4 view = lookAt(cam.eye, cam.target, cam.up);
+        ren.drawGame(g, proj, view, cam.eye, static_cast<int>(ws.x), static_cast<int>(ws.y), cam.mode == 3);
 
         window.pushGLStates();
         {
@@ -692,7 +700,7 @@ int main(int argc, char **argv) {
             }
             // the engine
             hud.text(std::string(p.type->name) + (p.type->hudTag && *p.type->hudTag ? std::string("  ") + p.type->hudTag : ""), 16, H - 46.f, 15, sf::Color(230, 230, 240), 0.f, 1.f);
-            hud.text("W/Up gas  S/Down brake  A/D steer  H horn  C camera  T auto/DCT/manual  E/Q shift  LShift clutch  V wheelie ctrl  M mute  P pause", 16, H - 24.f, 12, sf::Color(170, 175, 185), 0.f, 1.f);
+            hud.text("W/S gas/brake  A/D steer  LShift handbrake  Alt clutch  H horn  C camera  T gearbox  E/Q shift  V wheelie  M mute  P pause", 16, H - 24.f, 12, sf::Color(170, 175, 185), 0.f, 1.f);
             // countdown
             if (g.ph == phase::countdown) {
                 int n = static_cast<int>(std::ceil(g.countdown));
@@ -726,7 +734,7 @@ int main(int argc, char **argv) {
                 hud.text("P / Enter resume     R restart     Esc menu", W / 2, H / 2 - 70.f, 18, sf::Color(220, 220, 230), 0.5f, 1.f);
                 // sound settings
                 const float bx = W / 2 - 220.f, y0 = H / 2 - 20.f;
-                hud.rect(bx - 20.f, y0 - 40.f, 480.f, 40.f + soundSettings::COUNT * 40.f + 40.f, sf::Color(0, 0, 0, 150));
+                hud.rect(bx - 20.f, y0 - 40.f, 480.f, 40.f + PAUSE_ROWS * 40.f + 80.f, sf::Color(0, 0, 0, 150));
                 hud.text("SOUND", W / 2, y0 - 32.f, 18, sf::Color(255, 210, 60), 0.5f, 1.f);
                 for (int r = 0; r < soundSettings::COUNT; r++) {
                     bool sel = r == soundRow;
@@ -739,7 +747,18 @@ int main(int argc, char **argv) {
                     hud.rect(bx + 120.f, y + 8.f, 2.2f * v, 10.f, sel ? sf::Color(255, 210, 60) : sf::Color(160, 170, 190));
                     hud.text(std::to_string(v) + "%", bx + 440.f, y, 18, c, 1.f);
                 }
-                hud.text("Up/Down choose   Left/Right change", W / 2, y0 + soundSettings::COUNT * 40.f + 6.f, 14, sf::Color(200, 200, 210), 0.5f, 1.f);
+                {  // the steering setting
+                    int r = soundSettings::COUNT;
+                    bool sel = r == soundRow;
+                    float y = y0 + r * 40.f + 10.f;
+                    if (sel) hud.rect(bx - 10.f, y - 4.f, 460.f, 34.f, sf::Color(255, 210, 60, 50));
+                    sf::Color c = sel ? sf::Color(255, 220, 90) : sf::Color(225, 225, 235);
+                    hud.text("STEERING", bx, y, 18, c);
+                    hud.text(snd.manualSteer ? "< MANUAL >" : "< ASSISTED >", bx + 440.f, y, 18, c, 1.f);
+                    hud.text(snd.manualSteer ? "full lock at any speed: steer with care" : "full lock turns as hard as the grip allows",
+                             W / 2, y + 30.f, 13, sf::Color(190, 195, 205), 0.5f, 1.f);
+                }
+                hud.text("Up/Down choose   Left/Right change", W / 2, y0 + PAUSE_ROWS * 40.f + 46.f, 14, sf::Color(200, 200, 210), 0.5f, 1.f);
             }
         }
         window.popGLStates();

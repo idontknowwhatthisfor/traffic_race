@@ -1,13 +1,14 @@
 // the game's own sound effects, synthesised at start-up (no files): crash, near-miss whoosh, horn,
-// countdown beeps and the checkpoint chime. The engine itself is the simulator's sound.
+// countdown beeps, the checkpoint chime, and the guard rail's bang and scrape. The engine itself is the simulator's sound.
 #pragma once
 
 namespace tr {
 
 struct sfx {
-    sf::SoundBuffer crashB, whooshB, hornB, beepB, goB, chimeB, squealB;
+    sf::SoundBuffer crashB, whooshB, hornB, beepB, goB, chimeB, squealB, railHitB, scrapeB;
     std::vector<std::unique_ptr<sf::Sound>> voices;
     std::unique_ptr<sf::Sound> squeal;  // looped, its volume follows how hard the tyres slide
+    std::unique_ptr<sf::Sound> scrapeS; // looped, while scraping along a rail
     bool on = true;
     float volume = 1.f;  // the effects slider, 0..1
 
@@ -77,6 +78,36 @@ struct sfx {
             }
             make(squealB, x);
         }
+        {  // rail hit: a dull thud, a crack of noise and the steel ringing (inharmonic partials)
+            std::vector<float> x(static_cast<std::size_t>(R * 0.9f));
+            float lp = 0.f;
+            const float part[] = {310.f, 787.f, 1460.f, 2310.f, 3390.f};
+            for (std::size_t i = 0; i < x.size(); i++) {
+                float t = i / R;
+                lp += 0.35f * (n(g) - lp);
+                float thud = std::sin(2 * PI * 70.f * t) * std::exp(-t * 18.f);
+                float crack = lp * std::exp(-t * 30.f) * 1.6f;
+                float ring = 0.f;
+                for (int k = 0; k < 5; k++) ring += std::sin(2 * PI * part[k] * t + k) * std::exp(-t * (5.f + 3.f * k)) / (1.f + 0.6f * k);
+                x[i] = 0.7f * thud + crack + 0.35f * ring * std::min(1.f, t * 400.f);
+            }
+            make(railHitB, x);
+        }
+        {  // scrape: grinding, high, crackling noise with a faint metal whine; 1 s, its ends faded to loop
+            std::vector<float> x(static_cast<std::size_t>(R));
+            float a = 0.f, b = 0.f, crackle = 0.f;
+            for (std::size_t i = 0; i < x.size(); i++) {
+                float t = i / R;
+                a += 0.6f * (n(g) - a);
+                b += 0.05f * (a - b);  // the high part: a minus its low-passed self
+                if (n(g) > 0.9985f) crackle = 1.f;
+                crackle *= 0.997f;
+                float whine = std::sin(2 * PI * (2600.f + 140.f * std::sin(2 * PI * 3.f * t)) * t);
+                float edge = std::min(1.f, std::min(t, 1.f - t) * 200.f);
+                x[i] = edge * ((a - b) * (0.45f + 0.5f * crackle) * (0.8f + 0.2f * std::sin(2 * PI * 31.f * t)) + 0.06f * whine);
+            }
+            make(scrapeB, x);
+        }
         tone(beepB, 660.f, 0.25f);
         tone(goB, 990.f, 0.5f);
         tone(chimeB, 880.f, 0.7f, 1320.f);
@@ -95,6 +126,21 @@ struct sfx {
         squeal->setVolume(70.f * std::min(amount, 1.f) * volume);
         squeal->setPitch(0.9f + 0.2f * std::min(amount, 1.f));
         if (squeal->getStatus() != sf::Sound::Status::Playing) squeal->play();
+    }
+
+    // 0 = silent .. 1 = hard against the rail at speed
+    void setScrape(float amount) {
+        if (!on || amount < 0.02f) {
+            if (scrapeS && scrapeS->getStatus() == sf::Sound::Status::Playing) scrapeS->pause();
+            return;
+        }
+        if (!scrapeS) {
+            scrapeS = std::make_unique<sf::Sound>(scrapeB);
+            scrapeS->setLooping(true);
+        }
+        scrapeS->setVolume(80.f * std::min(amount, 1.f) * volume);
+        scrapeS->setPitch(0.8f + 0.35f * std::min(amount, 1.f));
+        if (scrapeS->getStatus() != sf::Sound::Status::Playing) scrapeS->play();
     }
 
     void play(const sf::SoundBuffer &b, float vol = 100.f, float pitch = 1.f) {
