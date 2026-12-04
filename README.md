@@ -104,11 +104,28 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   turns as hard as possible without sliding. Steering against a slide gets as much lock as the slide's
   angle and a little more, to catch it. **Manual steering** (pause screen) is full lock at any speed.
   Below a walking pace the car just follows its wheels (a circle about 8 m across at full lock).
-- **Bikes** steer by leaning, so at speed the bars only turn as far as the grip allows plus a little
-  slip (a degree or two at 100 km/h), even with manual steering. Opposite lock and the handbrake
-  get no extra lock on a bike. A bike's rear can slide a little (backing it in on the brakes or the
-  handbrake), but past 30 degrees off its path it goes down: a **lowside**, which is a crash (in
-  Free Ride it costs most of your speed and you're picked back up).
+- **Bikes** turn by leaning. With assisted steering the keys ask for a lean (up to 80% of what the
+  tyres can hold right now) and the bars are turned to get there, which means **countersteering**:
+  to lean right the front first flicks left and the bike drifts a touch left as it falls into the
+  turn, then the bars turn in just enough to hold the lean. The lean is an inverted pendulum (gravity
+  pulls it over, the cornering pull stands it up), tipping in at a rate it can still stop at the goal,
+  so a full flick from one side to the other takes the best part of a second. The path is the bars'
+  own curve, up to what the tyres give with the frame balanced between them: a light front under
+  power, or a light rear braking, holds less lean. Below about 20 km/h (fully by 11), and with the front wheel up,
+  the bars steer directly. Braking leaned over stands the bike up (the front tyre's braking force,
+  off to the side of the steering axis, turns the bars in), so it runs wide rather than falling in,
+  and the brake key squeezes a bike's brakes on over 0.3 s instead of grabbing them. With traction control on, a bike also has the IMU aids that go with
+  leaning: lean-aware traction control, cornering ABS (the brakes get only the grip the lean leaves)
+  and engine-brake control (the throttle is cracked open when the engine would brake the rear too
+  hard). Leaned past what the tyres hold, they slide rather than let go: up to 45% past their grip
+  (at least half their usual grip, so power that lifts the front still leaves a moment) the bike
+  holds its lean but runs wide, the rear steps out and the screen shakes; roll off (or off the
+  brakes) and it gathers itself up. Keep it on until the rear is 30 degrees out, or lean 60 degrees,
+  and it goes down: a **lowside**, which is a crash
+  (in Free Ride it costs most of your speed and you're picked back up). **Manual steering** turns
+  the bars directly instead, on the tyre model above (up to the grip's curve plus a little slip at
+  speed), and the lean just follows the turn; there a rear sliding past 30 degrees off its path
+  lowsides. Opposite lock and the handbrake get no extra lock on a bike.
 - **Handbrake** (Left Shift): locks the rear wheels. They brake on nearly all their grip and keep
   only 30% of it sideways, so the tail swings out with the steering (assisted steering allows at least
   60% of full lock while it's held). Let go and the rear grips again: hold the slide with opposite
@@ -123,8 +140,10 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   0.85, Snow 0.5). The world's grip also caps the brakes.
 - **Turning costs speed**: the tyres' forces along the path (scrub, much more in a slide) go into the
   simulation as an equivalent uphill grade, so the engine and gearbox feel it.
-- **Body motion**: a bike leans into the turn as far as its lateral acceleration needs; a car rolls out
-  of it. The nose dives under braking and squats under power (gear changes show).
+- **Body motion**: a bike leans as its roll (above); a car rolls out of the turn.
+- **Grip meter** (bikes, lean steering): the GRIP bar over the pedal bars is the lean against what the
+  tyres hold right now (power and brakes take some): green, amber from 80%, red and SLIDING past it,
+  with the lean in degrees beside it. The BRAKE bar shows a bike's brakes squeezing on. The nose dives under braking and squats under power (gear changes show).
 
 - **Wheelies** (bikes): the bike and rider pivot about the rear tyre. Drive force lifts the front
   through the centre of mass's height and gravity holds it down, balanced so the front lifts at the
