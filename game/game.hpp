@@ -100,7 +100,8 @@ struct game {
     float vEnd = 0.f;         // the speed after last frame's knocks (to measure aDrive from)
     bool wheelspin = false;   // the driven wheels asked for more than they grip
     float rearUse = 0.f, frontUse = 0.f;  // drive force against the axle's grip
-    bool tractionControl = true;  // the setting (pause screen)
+    bool tractionControl = true;  // the setting (pause screen): cuts the power before the wheels spin
+    bool stabilityControl = true; // the setting (pause screen): brakes single wheels to hold the tail in line (ESC)
     float tcCut = 1.f;        // traction control's throttle factor
     float tcPedal = 0.f;      // the rider's throttle as traction control last let it open (see update)
     bool tcActive = false;
@@ -744,7 +745,7 @@ struct game {
         float aPerp = 0.f, aAlong = 0.f, escUse = 0.f;
         // stability control (with traction control): braking single wheels gives a yaw moment that
         // keeps the body turning with its path, so the tail can't run away (not while the handbrake is held)
-        bool esc = tractionControl && live && !handbrake && v > 6.f;
+        bool esc = stabilityControl && live && !handbrake && v > 6.f;
         const float escMax = 0.35f * mu * g * 0.8f / k2;  // rad/s^2: one wheel braked at ~0.35 g, half a track out
         float vt = std::max(sp, 0.5f);
         const float vs = v < 0.f ? -vt : vt;  // signed: a sideways pull turns the path the other way reversing
@@ -928,7 +929,7 @@ struct game {
         }
         if (tractionControl && live && (use > 0.88f || tailOut)) tcCut = std::max(0.f, tcCut - dt * (tailOut ? 10.f : 6.f) * (1.f + 4.f * std::max(0.f, use - 0.88f)));
         else tcCut = std::min(1.f, tcCut + dt * 2.f);
-        tcActive = tractionControl && (tcCut < 0.97f || escActive);
+        tcActive = tractionControl && tcCut < 0.97f;
         // and its cornering ABS: braking leaned over gets only the grip the lean leaves, as the
         // brakes would otherwise take what holds it up (without it, grabbing the brakes mid-corner lowsides)
         if (bike) {
@@ -1006,8 +1007,8 @@ struct game {
         std::string out;
         char line[400];
         const auto &d = pv->sim.drive;
-        std::snprintf(line, sizeof line, "==== CRASH: %s\n%s, %s gearbox, TC %s, wheelie control %s, grip mu %.2f, steering %s\n", crashInfo.c_str(),
-                      pv->type ? pv->type->name : "?", gearboxTag().c_str(), tractionControl ? "on" : "off", d.wheelieControl ? "on" : "off", mu,
+        std::snprintf(line, sizeof line, "==== CRASH: %s\n%s, %s gearbox, TC %s, ESC %s, wheelie control %s, grip mu %.2f, steering %s\n", crashInfo.c_str(),
+                      pv->type ? pv->type->name : "?", gearboxTag().c_str(), tractionControl ? "on" : "off", stabilityControl ? "on" : "off", d.wheelieControl ? "on" : "off", mu,
                       manualSteer ? "manual" : "assisted");
         out += line;
         out += "     t   km/h gr   rpm keys  pedal steer/in    roll   goal  hold  lean  grip  aDrv  aLng  aLat  tcCut ebc  slip slipR whly    px  rail flags\n";
@@ -1462,7 +1463,8 @@ struct soundSettings {
     // percent, in steps of 10
     int master = 100, engine = 100, effects = 100;
     bool manualSteer = false;  // the steering setting (not a slider: the pause screen's rows after them)
-    bool tractionControl = true;  // traction and stability control
+    bool tractionControl = true;  // traction control
+    bool stabilityControl = true; // stability control (ESC)
     std::string path = "settings.txt";
     static constexpr int COUNT = 3;
     static constexpr const char *NAMES[COUNT] = {"MASTER", "ENGINE", "EFFECTS"};
@@ -1478,11 +1480,13 @@ struct soundSettings {
             else if (k == "effects") effects = v;
             else if (k == "manualSteer") manualSteer = v != 0;
             else if (k == "tractionControl") tractionControl = v != 0;
+            else if (k == "stabilityControl") stabilityControl = v != 0;
         }
     }
     void save() const {
         std::ofstream f(path);
-        f << "master " << master << "\nengine " << engine << "\neffects " << effects << "\nmanualSteer " << (manualSteer ? 1 : 0) << "\ntractionControl " << (tractionControl ? 1 : 0) << '\n';
+        f << "master " << master << "\nengine " << engine << "\neffects " << effects << "\nmanualSteer " << (manualSteer ? 1 : 0) << "\ntractionControl " << (tractionControl ? 1 : 0)
+          << "\nstabilityControl " << (stabilityControl ? 1 : 0) << '\n';
     }
     void change(int i, int d) { int &v = at(i); v = std::clamp(v + d * 10, 0, 100); save(); }
 };

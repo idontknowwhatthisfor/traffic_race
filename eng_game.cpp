@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
     soundSettings snd;
     snd.load();
     int soundRow = 0;  // the pause screen's selected row: the sound sliders, then the steering
-    const int PAUSE_ROWS = soundSettings::COUNT + 2;  // + steering, traction control
+    const int PAUSE_ROWS = soundSettings::COUNT + 3;  // + steering, traction control, stability control
     hudKit hud{&window, &font, {}};
 
     enum class screen { menu, loading, run, paused };
@@ -480,6 +480,11 @@ int main(int argc, char **argv) {
                         snd.tractionControl = !snd.tractionControl;
                         snd.save();
                         g.tractionControl = snd.tractionControl;
+            g.stabilityControl = snd.stabilityControl;
+                    } else if (d && soundRow == soundSettings::COUNT + 2) {  // stability control on <-> off
+                        snd.stabilityControl = !snd.stabilityControl;
+                        snd.save();
+                        g.stabilityControl = snd.stabilityControl;
                     } else if (d) {
                         snd.change(soundRow, d);
                         applySound();
@@ -714,6 +719,10 @@ int main(int argc, char **argv) {
                 // traction control's light: lit while it cuts the power or holds the tail; "TC OFF" when off
                 if (!g.tractionControl) hud.text("TC OFF", bx + bw + 12.f, H - 100.f, 13, sf::Color(255, 150, 60), 0.f, 1.f);
                 else if (g.tcActive) hud.text("TC", bx + bw + 12.f, H - 100.f, 15, sf::Color(255, 210, 60), 0.f, 1.f);
+                // stability control's light, beside it: lit while it brakes a wheel; "ESC OFF" when off
+                if (g.leanSteers()) {}  // (a bike steering by its lean has no ESC: its lean controller holds it)
+                else if (!g.stabilityControl) hud.text("ESC OFF", bx + bw + 80.f, H - 100.f, 13, sf::Color(255, 150, 60), 0.f, 1.f);
+                else if (g.escActive) hud.text("ESC", bx + bw + 80.f, H - 100.f, 15, sf::Color(255, 210, 60), 0.f, 1.f);
             }
             // the engine
             hud.text(std::string(p.type->name) + (p.type->hudTag && *p.type->hudTag ? std::string("  ") + p.type->hudTag : ""), 16, H - 46.f, 15, sf::Color(230, 230, 240), 0.f, 1.f);
@@ -773,7 +782,7 @@ int main(int argc, char **argv) {
                     hud.text("STEERING", bx, y, 18, c);
                     hud.text(snd.manualSteer ? "< MANUAL >" : "< ASSISTED >", bx + 440.f, y, 18, c, 1.f);
                 }
-                {  // traction (and stability) control
+                {  // traction control
                     int r = soundSettings::COUNT + 1;
                     bool sel = r == soundRow;
                     float y = y0 + r * 40.f + 10.f;
@@ -782,12 +791,24 @@ int main(int argc, char **argv) {
                     hud.text("TRACTION CTRL", bx, y, 18, c);
                     hud.text(snd.tractionControl ? "< ON >" : "< OFF >", bx + 440.f, y, 18, c, 1.f);
                 }
+                {  // stability control
+                    int r = soundSettings::COUNT + 2;
+                    bool sel = r == soundRow;
+                    float y = y0 + r * 40.f + 10.f;
+                    if (sel) hud.rect(bx - 10.f, y - 4.f, 460.f, 34.f, sf::Color(255, 210, 60, 50));
+                    sf::Color c = sel ? sf::Color(255, 220, 90) : sf::Color(225, 225, 235);
+                    hud.text("STABILITY CTRL", bx, y, 18, c);
+                    hud.text(snd.stabilityControl ? "< ON >" : "< OFF >", bx + 440.f, y, 18, c, 1.f);
+                }
                 {  // what the selected driving setting does
                     const char *help = soundRow == soundSettings::COUNT
                                            ? (snd.manualSteer ? "manual: full lock at any speed, steer with care" : "assisted: full lock turns as hard as the grip allows")
                                        : soundRow == soundSettings::COUNT + 1
-                                           ? (snd.tractionControl ? "on: cuts the power before the wheels spin, holds the tail in line"
-                                                                  : "off: too much power or a lift mid-turn steps the tail out")
+                                           ? (snd.tractionControl ? "on: cuts the power before the wheels spin or the tail steps out"
+                                                                  : "off: too much power spins the wheels and steps the tail out")
+                                       : soundRow == soundSettings::COUNT + 2
+                                           ? (snd.stabilityControl ? "on: brakes single wheels to hold the tail in line, braking or lifting"
+                                                                  : "off: braking or a lift mid-turn can step the tail out")
                                            : "";
                     hud.text(help, W / 2, y0 + PAUSE_ROWS * 40.f + 14.f, 13, sf::Color(190, 195, 205), 0.5f, 1.f);
                 }
