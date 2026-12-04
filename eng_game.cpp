@@ -160,8 +160,10 @@ static int headlessTest(const gameOptions &o) {
     auto w0 = std::chrono::steady_clock::now();
     double nextReport = 5.0;
     float peakLat = 0.f, slideTime = 0.f;
+    double preplay = 0.0;  // s of countdown, left out of the average speed
     for (float t2 = 0.f; t2 < o.testSeconds; t2 += dt, frames++) {
         controls in = o.floorIt ? controls{true, false, 0.f} : g.autopilot();
+        if (g.ph == phase::countdown) preplay += dt;
         auto f0 = std::chrono::steady_clock::now();
         g.update(dt, in);
         if (g.ph == phase::play) {
@@ -196,6 +198,11 @@ static int headlessTest(const gameOptions &o) {
     if (g.pv->isBike())
         std::printf("wheelies: control %s, %.1f s with the front up, highest %.0f deg (loops over past %.0f), %d loop-out(s)\n",
                     g.pv->sim.drive.wheelieControl ? "on" : "off", g.st.wheelieTime, g.st.maxWheelie * 57.2958, game::WHEELIE_LOOP * 57.2958, g.st.loopOuts);
+    // the grade: average speed over the whole test after the countdown, a crash (which ends the run
+    // outside Free Ride) counting as standing still for the rest of it
+    double window = std::max(o.testSeconds - preplay, 1e-3);
+    std::printf("average: %.1f km/h over %.0f s (%.1f km/h while driving)\n", g.st.distance / window * 3.6, window,
+                g.st.time > 0 ? g.st.distance / g.st.time * 3.6 : 0.0);
     if (!o.floorIt)
         std::printf("autopilot: %d lane changes (%d across 2+ lanes), %d moves given up\n", g.apChanges, g.apCuts, g.apAborts);
     std::printf("handling: tyre grip mu %.2f (brakes %.1f m/s^2), peak lateral %.1f m/s^2 (%.2f g), sliding %.1f s\n", g.mu,

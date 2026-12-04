@@ -38,7 +38,7 @@ test: eng_game
 	for run in "lfa endless" "inline4 twoway" "s1000rr endless" "mxking timetrial" "road-glide free" "ca2006 twoway" "agera-r endless"; do \
 		set -- $$run; printf '%-11s %-9s ' $$1 $$2; \
 		out=$$(./eng_game --engsim $(ENGSIM) --vehicle $$1 --mode $$2 --test 60 --seed 7); rc=$$?; \
-		printf '%s\n' "$$out" | grep '^result' ; printf '%s\n' "$$out" | tail -1; \
+		printf '%s\n' "$$out" | grep -E '^(result|average)' ; printf '%s\n' "$$out" | tail -1; \
 		if [ $$rc -ne 0 ]; then fail=1; fi; \
 	done; exit $$fail
 

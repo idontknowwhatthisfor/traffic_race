@@ -23,19 +23,26 @@ struct apConfig {
     float switchGain = 0.6f;    // s more of clear road a lane must offer to move over
     float laneCost = 0.25f;     // s per extra lane crossed
     float oncomingCost = 1.f;   // s: two-way, the price of an oncoming lane
+    float deepCost = 0.f;       // s more per oncoming lane between it and our side of the road (off: made two-way worse in sweeps)
     float behindMargin = 8.f;   // m kept to a faster car coming up behind, on top of its closing
     float steerK = 2.f;         // 1/s: sideways speed asked for per metre off the line
     float gasK = 1.3f;          // throttle only with this many times the room needed (+10 m)
-    float hugRange = 30.f;      // m: how far ahead a slower car beside us starts the hug toward the line
+    float hugRange = 0.f;       // m: how far ahead a slower car beside us starts the hug toward the line (0: no hugging, for near misses only)
     float hugGap = 0.7f;        // m of side clearance aimed for when passing it (a near miss is under 1.4 m)
-    float oncomingMinKmh = 110.f; // two-way: no move into an oncoming lane below this (x the vehicle's speed scale; slow = dense traffic, no way back)
+    float oncomingMinKmh = 150.f; // two-way: no move into an oncoming lane below this (x the vehicle's speed scale; slow = dense traffic, no way back)
     float maxClosing = 30.f;    // m/s: no throttle while closing faster than this on a car ahead (same way) in our lane or one beside
                                 // it (traffic changes lanes in front of us whatever our speed)
-    float nearBonus = 1.f;      // s per slower car we will pass alongside soon (near misses score), up to 2
+    float nearBonus = 1.f;      // s per slower car we will pass alongside soon, up to 2: lanes where we are overtaking (in two-way it
+                                // also keeps us off the far oncoming lane, where we can get boxed in)
+    float speedK = 0.f;         // s of lane value per m/s a lane's slowest car ahead (reached within the horizon) would hold us under
+                                // our speed (off: faster one-way, but it ignores oncoming lanes and pushes two-way into them)
+    float liftKmh = 260.f;      // above this, no throttle with anything closer than liftDist ahead
+    float liftDist = 200.f;
     bool set(const std::string &name, float v) {
         struct { const char *n; float *p; } f[] = {{"brakeFrac", &brakeFrac}, {"oncomingK", &oncomingK}, {"horizon", &horizon},
             {"switchGain", &switchGain}, {"laneCost", &laneCost}, {"oncomingCost", &oncomingCost}, {"behindMargin", &behindMargin},
-            {"steerK", &steerK}, {"gasK", &gasK}, {"nearBonus", &nearBonus}, {"hugRange", &hugRange}, {"hugGap", &hugGap}, {"oncomingMinKmh", &oncomingMinKmh}, {"maxClosing", &maxClosing}};
+            {"steerK", &steerK}, {"gasK", &gasK}, {"nearBonus", &nearBonus}, {"hugRange", &hugRange}, {"hugGap", &hugGap}, {"oncomingMinKmh", &oncomingMinKmh}, {"maxClosing", &maxClosing},
+            {"speedK", &speedK}, {"deepCost", &deepCost}, {"liftKmh", &liftKmh}, {"liftDist", &liftDist}};
         for (auto &e : f)
             if (name == e.n) { *e.p = v; return true; }
         return false;
@@ -180,6 +187,7 @@ struct game {
     struct laneRoom {
         float dist = AP_LOOK, closing = 0.f, need = 0.f;  // the vehicle with the least slack (the brakes)
         float time = 0.f;       // s we can keep our speed in this lane, up to the horizon
+        float vCap = 1e9f;      // m/s: the slowest car going our way we would catch within the horizon (1e9: none)
         bool oncoming = false;  // that vehicle comes toward us: braking alone won't clear it
         bool blocked = false;   // something alongside, or coming up fast behind: can't move there
         bool alongside = false; // something right beside us: can't move there even to escape
@@ -242,7 +250,11 @@ struct game {
                 vNext = ve; gNext = a[i].gap;
                 closing = v - ve;
             }
-            if (closing > 0.05f) tmin = std::min(tmin, (a[i].gap - needFor(closing, a[i].oncoming, v)) / closing);
+            if (closing > 0.05f) {
+                float tc = (a[i].gap - needFor(closing, a[i].oncoming, v)) / closing;
+                tmin = std::min(tmin, tc);
+                if (!a[i].oncoming && tc < H) r.vCap = std::min(r.vCap, v - closing);
+            }
         }
         r.time = std::max(tmin, -H);
         return r;
@@ -271,7 +283,13 @@ struct game {
         auto value = [&](int l) {
             if (room[l].blocked) return -1e9f;
             float s = room[l].time - ap.laneCost * static_cast<float>(std::abs(l - cur)) + ap.nearBonus * static_cast<float>(std::min(chances[l], 2));
-            if (traffic.dirOf(l) < 0) s -= ap.oncomingCost;  // two-way: oncoming lanes only when worth it
+            s -= ap.speedK * std::max(v - room[l].vCap, 0.f);  // stuck behind a slow car there, however far off
+            if (traffic.dirOf(l) < 0) {
+                // two-way: oncoming lanes only when worth it, the far one more (two lanes to get back across)
+                int deep = 0;
+                for (int m = l; m < LANES && traffic.dirOf(m) < 0; m++) deep++;
+                s -= ap.oncomingCost + ap.deepCost * static_cast<float>(deep - 1);
+            }
             return s;
         };
         auto step = [&](int to) { return to > cur ? 1 : -1; };
@@ -357,7 +375,7 @@ struct game {
         c.gas = br->dist > br->need * ap.gasK + 10.f;
         c.brake = br->dist < br->need;
         if (danger && target != cur && v < 14.f) { c.brake = false; c.gas = true; }  // escaping: speed to steer out with
-        if (pv->kmh() > 260.0 && br->dist < 200.f) c.gas = false;  // very fast cars: keep some margin
+        if (pv->kmh() > ap.liftKmh && br->dist < ap.liftDist) c.gas = false;  // very fast cars: keep some margin
         for (int l = std::max(cur - 1, 0); l <= std::min(cur + 1, LANES - 1) && c.gas; l++)
             if (!room[l].oncoming && room[l].closing > ap.maxClosing && room[l].dist < stopDist(room[l].closing) * 1.5f) c.gas = false;
         if (wheelie > 0.35f || (wheelie > 0.2f && wheelieRate > 0.6f)) c.gas = false;  // ride a wheelie, don't loop it

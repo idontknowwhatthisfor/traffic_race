@@ -151,9 +151,12 @@ The autopilot judges each lane by how long it could keep its speed there, lookin
 ahead (a car closing on a slower one counts at that one's speed), and cuts across several lanes at
 once when every lane crossed stays clear for as long as the move takes. It brakes with the
 vehicle's own brakes for whatever is in its path, counts cars that are indicating or sliding into a
-lane, gets out of the way of oncoming traffic rather than braking for it, and passes slower cars
-close for near misses. Its tunables (`apConfig` in `game/game.hpp`) can be set per run, e.g.
-`--ap gasK=1.3,hugGap=0.7`; the defaults were picked from headless sweeps over 24-seed, 90 s runs.
+lane, and gets out of the way of oncoming traffic rather than braking for it. It drives for
+average speed, not points: `--test` prints the run's average (distance over the whole run after the
+countdown, so a crash counts as standing still for the rest of it). Its tunables (`apConfig` in
+`game/game.hpp`) can be set per run, e.g. `--ap gasK=1.3,hugRange=30` (`hugRange` > 0 makes it hug
+slower cars for near misses); the defaults were picked from headless sweeps of the `make test` runs
+over 16 seeds, 90 s each, and checked on 24 others.
 
 Checked on Linux (Ubuntu 24.04, SFML 3.0.2, Mesa under Xvfb): all 15 engines in stock and tuned
 form pass a headless run, and a full session was driven with simulated key presses (menu, start,
