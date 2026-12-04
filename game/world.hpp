@@ -276,6 +276,23 @@ struct trafficSystem {
         return true;
     }
 
+    // room for c to move into lane: the bumper gaps to the cars there, ahead and behind, must cover
+    // what the closing speed eats up while it slides across (about 2 s) plus a margin
+    bool gapFor(int lane, const trafficCar &c) const {
+        const float slide = LANE_W / 1.8f + 0.5f;
+        for (const trafficCar &o : cars) {
+            if (&o == &c) continue;
+            bool inLane = o.lane == lane || o.toLane == lane || std::fabs(o.x - laneX(lane)) < LANE_W * 0.7f;
+            if (!inLane) continue;
+            double rel = (o.z - c.z) * c.dir;
+            double gap = std::fabs(rel) - (o.model->L + c.model->L) / 2;
+            float ov = o.wrecked ? 0.f : o.v * (o.dir == c.dir ? 1.f : -1.f);
+            double need = rel > 0 ? 16.0 + std::max(0.f, c.v - ov) * slide : 10.0 + std::max(0.f, ov - c.v) * slide;
+            if (gap < need) return false;
+        }
+        return true;
+    }
+
     // one new car at z (world); false when it would block the road or crowd its lane
     bool spawn(int lane, double z, float playerV) {
         trafficKind k = pickKind(lane);
@@ -344,8 +361,8 @@ struct trafficSystem {
             }
             // follow whatever is ahead in this lane (cars and the player)
             float lead = 1e9f, leadV = c.want;
-            auto consider = [&](float ox, double oz, float ohalfL, float ov, int odir, float ohalfW) {
-                if (std::fabs(ox - c.x) > ohalfW + c.model->W / 2 + 0.3f) return;
+            auto consider = [&](float ox, double oz, float ohalfL, float ov, int odir, float ohalfW, bool mine) {
+                if (!mine && std::fabs(ox - c.x) > ohalfW + c.model->W / 2 + 0.3f) return;
                 double ahead = (oz - c.z) * c.dir;
                 if (ahead <= 0.0) return;
                 float gap = static_cast<float>(ahead - ohalfL - c.model->L / 2);
@@ -355,8 +372,8 @@ struct trafficSystem {
                 }
             };
             for (const trafficCar &o : cars)
-                if (&o != &c) consider(o.x, o.z, o.model->L / 2, o.wrecked ? 0.f : o.v, o.dir, o.model->W / 2);
-            consider(player.x, player.z, player.halfL, player.v, 1, player.halfW);
+                if (&o != &c) consider(o.x, o.z, o.model->L / 2, o.wrecked ? 0.f : o.v, o.dir, o.model->W / 2, o.lane == c.lane);  // incl. one merging in
+            consider(player.x, player.z, player.halfL, player.v, 1, player.halfW, false);
             float safe = 8.f + c.v * 0.9f;
             float goal = c.want;
             if (lead < safe) goal = std::min(goal, leadV - (safe - lead) * 0.4f);
@@ -371,7 +388,7 @@ struct trafficSystem {
             if (c.blink > 0.f) {
                 c.blink -= dt;
                 if (c.blink <= 0.f) {
-                    if (laneFree(c.toLane, c.z, 10.0 + c.model->L / 2, 16.0 + c.model->L / 2, &c) &&
+                    if (gapFor(c.toLane, c) &&
                         !(std::fabs(player.x - laneX(c.toLane)) < LANE_W * 0.8f && std::fabs(player.z - c.z) < 16.0 + c.model->L / 2))
                         c.lane = c.toLane;
                     else c.toLane = c.lane;

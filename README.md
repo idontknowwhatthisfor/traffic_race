@@ -129,7 +129,8 @@ All engines of the simulator (`./eng_game --list`), each with its tuned version 
 
 Traffic: hatchbacks, sedans, taxis, SUVs, pickups, vans, buses, box trucks, semis and motorbikes, in
 several colours. Traffic keeps its lane, follows (and brakes for) whatever is ahead, including you, and
-changes lanes with its indicators on first. All models are simple low-poly meshes built in code
+changes lanes with its indicators on first, only into a gap big enough for the closing speed (the
+car behind it follows it from the moment it commits). All models are simple low-poly meshes built in code
 (`game/models.hpp`): boxes, slanted boxes, cylinders and blobs, no files.
 
 Worlds: Suburb, Desert, Snow and City Night (lit windows, street lamps, headlight pools on the road).
