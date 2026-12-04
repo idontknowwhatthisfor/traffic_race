@@ -198,7 +198,7 @@ struct game {
         keyGrip = -1.f;
         handbrake = drifting = wheelspin = tcActive = false;
         slipF = slipR = aDrive = rearUse = frontUse = 0.f;
-        tcCut = 1.f;
+        tcCut = 1.f; recN = recHead = 0;
         ch = chassisFor(pv->type ? pv->type->id : "", pv->isBike());
         vEnd = static_cast<float>(pv->speed());
         vFwd = wallImpact = scrape = sparkDebt = 0.f;
@@ -951,6 +951,57 @@ struct game {
     }
 
     std::string crashInfo;
+
+    // ---- crash recorder ---------------------------------------------------------------------------
+    // The last CRASH_REC frames of what the handling did, printed (to stderr, and appended to
+    // crashes.log) when a crash or lowside happens, to see what led up to it
+    struct crashSample {
+        float t, kmh, rpm, pedal, steerKey, steerIn, roll, rollGoal, leanHold, leanUse, gripUse, aDrive, aLong, aLat,
+            tcCut, ebcPedal, slip, slipR, wheelie, px, wallImpact;
+        int gear, wallSide;
+        bool gas, brake, sliding, wheelspin, tcActive;
+    };
+    static constexpr int CRASH_REC = 120;  // 2 s at 60 fps
+    std::array<crashSample, CRASH_REC> rec{};
+    int recN = 0, recHead = 0;
+    void recordFrame() {
+        crashSample &r = rec[recHead];
+        r = {static_cast<float>(st.time), static_cast<float>(pv->kmh()), static_cast<float>(pv->rpm()), static_cast<float>(pv->pedal), lastIn.steer, steerIn,
+             roll, rollGoal, leanHold, leanUse, gripUse, aDrive, aLong, aLat, tcCut, ebcPedal, bodySlip(), slipR, wheelie, px, wallImpact,
+             pv->gear(), wallSide, lastIn.gas, pv->brake, sliding, wheelspin, tcActive};
+        recHead = (recHead + 1) % CRASH_REC;
+        recN = std::min(recN + 1, CRASH_REC);
+    }
+    void dumpCrash() const {
+        std::string out;
+        char line[400];
+        const auto &d = pv->sim.drive;
+        std::snprintf(line, sizeof line, "==== CRASH: %s\n%s, %s gearbox, TC %s, wheelie control %s, grip mu %.2f, steering %s\n", crashInfo.c_str(),
+                      pv->type ? pv->type->name : "?", gearboxTag().c_str(), tractionControl ? "on" : "off", d.wheelieControl ? "on" : "off", mu,
+                      manualSteer ? "manual" : "assisted");
+        out += line;
+        out += "     t   km/h gr   rpm keys  pedal steer/in    roll   goal  hold  lean  grip  aDrv  aLng  aLat  tcCut ebc  slip slipR whly    px  rail flags\n";
+        for (int k = 0; k < recN; k++) {
+            const crashSample &r = rec[(recHead - recN + k + CRASH_REC) % CRASH_REC];
+            const float D = 57.2958f;
+            std::snprintf(line, sizeof line,
+                          "%6.2f %6.1f %2d %5.0f %c%c%c%c %5.2f %+5.2f/%+5.2f %+6.1f %+6.1f %5.1f %5.2f %5.2f %+5.1f %+5.1f %+5.1f  %4.2f %3.2f %+5.1f %+5.1f %4.1f %+5.2f %s%s%s%s%s\n",
+                          r.t, r.kmh, r.gear, r.rpm, r.gas ? 'W' : '-', r.brake ? 'S' : '-', r.steerKey < -0.01f ? 'A' : '-', r.steerKey > 0.01f ? 'D' : '-',
+                          r.pedal, r.steerKey, r.steerIn, r.roll * D, r.rollGoal * D, r.leanHold * D, r.leanUse, r.gripUse, r.aDrive, r.aLong, r.aLat,
+                          r.tcCut, r.ebcPedal, r.slip * D, r.slipR * D, r.wheelie * D, r.px,
+                          r.wallSide ? (r.wallImpact > 0.f ? "HIT  " : "touch") : "     ", r.sliding ? " SLIDE" : "", r.wheelspin ? " SPIN" : "",
+                          r.tcActive ? " TC" : "", "");
+            out += line;
+        }
+        out += "(roll/goal/hold, slip, slipR, wheelie in degrees; lean = lean need / tyre hold, > 1 sliding; grip = tyre use; a* in m/s^2)\n";
+        std::fputs(out.c_str(), stderr);
+        if (std::FILE *f = std::fopen("crashes.log", "a")) {
+            std::fputs(out.c_str(), f);
+            std::fputs("\n", f);
+            std::fclose(f);
+        }
+    }
+
     // ---- gearbox modes and the clutch -----------------------------------------------------------
     // T: automatic <-> manual. The simulator's manual starts in neutral (a bike then needs the clutch
     // lever to select a gear); on the move that just leaves you coasting, so the game keeps the
@@ -1191,6 +1242,7 @@ struct game {
 
     void update(float dt, controls in) {
         lastIn = in;
+        int crashesBefore = st.crashes;
         for (popup &p : pops) p.t += dt;
         pops.erase(std::remove_if(pops.begin(), pops.end(), [](const popup &p) { return p.t > 1.6f; }), pops.end());
         shake = std::max(0.f, shake - dt * 1.5f);
@@ -1326,6 +1378,8 @@ struct game {
             t.relPrev = rel;
         }
         vEnd = static_cast<float>(pv->speed());
+        if (ph == phase::play || st.crashes > crashesBefore) recordFrame();
+        if (st.crashes > crashesBefore) dumpCrash();
     }
 
     void horn() {
