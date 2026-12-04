@@ -75,36 +75,56 @@ playable.
 The simulator moves the vehicle along the road; the sideways part is the game's (`handling()` in
 `game/game.hpp`):
 
-- **Steering**: a bicycle model. The keys are on/off, so the front wheels turn in at a finite rate and
-  return to centre faster. Their angle turns the car at v tan(angle) / wheelbase, so holding a key
-  keeps turning it further, and letting go leaves it pointing where it got to: steer back to
-  straighten up. Full lock (about 34 degrees for a car, 26 for a bike) is there at parking speeds; at
-  speed the keys give just the angle the tyres' free grip can hold (95% of it, as the driver last
-  felt it, following changes over about 0.3 s), so holding a key turns as hard as possible without
-  sliding. Grip that goes faster than that (braking or flooring it mid-turn, a wheelie) still breaks
-  the tyres loose, and in a slide the steering eases off enough to catch it.
-  **Manual steering** (pause screen) drops that matching: full lock is full lock at any speed, so
-  a tap at speed is already more than the tyres can hold.
-- **Handbrake** (Left Shift): locks the rear wheels. They brake and slide, so the tail swings out with
-  the steering and the car points off its path while its tyres drag the path round after it (a
-  drift). Let go and the drift holds while you hold the steering (settling near 45 degrees at full
-  lock) and straightens as the front tyres pull it in, faster with opposite lock. The car can turn all the way round and drive back down the road; at walking pace full lock
-  turns it in a circle about 8 m across. The guard rails are walls: hitting one at an angle costs the
-  speed going into it and lines the car up along it, facing up or down the road, whichever is nearer,
-  with a bang and a burst of sparks. Pressing on along it grinds (a scraping sound, a stream of
-  sparks, about 0.5 g of drag). The traffic around you follows the way you are going: going back
-  down the road, it is kept and spawned ahead of you there.
-- **Grip limit**: the tyres push toward what the steering asks with a force capped by a friction
-  circle, mu x g, less what braking or accelerating already uses. Ask for more and they slide (with
-  less grip until the demand drops), the nose pushes wide and the tyres squeal. Mu comes from the
-  vehicle (`tyreGrip` in `game/models.hpp`: 1.0 for the cruiser and underbone up to 2.6 for the F1
-  car's downforce) times the world (Suburb 1.0, Night 0.92, Desert 0.85, Snow 0.5). The world's grip
-  also caps the brakes.
-- **Turning costs speed**: tyre scrub, much more while sliding, goes into the simulation as an
-  equivalent uphill grade, so the engine and gearbox feel it.
+- **Two axles**: the body has a heading and a rotation rate, and its path has a direction. The angle
+  between them is the body's slip. The front and rear tyres each see their own slip angle (the front's
+  less the steering) and push sideways along a curve that peaks (`slipPeak`, about 7 degrees for a car)
+  and falls off a little past it. Each axle grips up to mu times its own load: the static weight
+  split, shifted forward under braking and back under power, less the force it already passes along
+  the road (the drive on the driven wheels, braking by the brake bias). The sideways forces turn
+  the path; their moment about the centre of mass turns the body. So a front that runs out first
+  understeers, and a rear that runs out first lets the tail come round. That happens from lifting or
+  braking mid-turn, too much power on a rear-driven car, or the handbrake. Opposite lock catches it.
+  Each vehicle has its own layout (`chassisFor` in `game/models.hpp`): front-, rear- or all-wheel
+  drive, weight on the front, centre-of-mass height. The rear tyres grip a few percent more than the
+  front, so the cars understeer slightly at the limit, as road cars are set up to.
+- **Wheelspin**: the simulator's wheels can't spin, so drive beyond the driven axle's grip is taken
+  off the speed instead, and that axle has no sideways grip left. Too much power mid-corner steps the
+  tail out of a rear-driven car, or pushes a front-driven one wide. The engine pushes along the nose,
+  so power holds a drift and turns its path toward the nose.
+- **Traction control** (pause screen, on by default): cuts the throttle as a driven axle nears its
+  grip (drive and cornering together), and hard when the tail steps out under power. It also does
+  stability control, braking single wheels for a yaw moment that keeps the body turning with its
+  path, at some cost in speed. It stays out of the way while the handbrake is held, then catches the
+  slide when you let go. A TC light next to the pedal bars shows when it acts ("TC OFF" when it's off).
+- **Steering**: the keys are on/off, so the front wheels turn in at a finite rate and return to centre
+  faster. Holding a key keeps turning the car further, and letting go leaves it pointing where it got
+  to: steer back to straighten up. Full lock (about 34 degrees for a car, 26 for a bike) is there at
+  parking speeds. At speed, assisted steering (the default) gives just the angle the grip left can
+  hold (92% of it, as the driver last felt it, following changes over about 0.3 s), so holding a key
+  turns as hard as possible without sliding. Steering against a slide gets as much lock as the slide's
+  angle and a little more, to catch it. **Manual steering** (pause screen) is full lock at any speed.
+  Below a walking pace the car just follows its wheels (a circle about 8 m across at full lock).
+- **Bikes** steer by leaning, so at speed the bars only turn as far as the grip allows plus a little
+  slip (a degree or two at 100 km/h), even with manual steering. Opposite lock and the handbrake
+  get no extra lock on a bike. A bike's rear can slide a little (backing it in on the brakes or the
+  handbrake), but past 30 degrees off its path it goes down: a **lowside**, which is a crash (in
+  Free Ride it costs most of your speed and you're picked back up).
+- **Handbrake** (Left Shift): locks the rear wheels. They brake on nearly all their grip and keep
+  only 30% of it sideways, so the tail swings out with the steering (assisted steering allows at least
+  60% of full lock while it's held). Let go and the rear grips again: hold the slide with opposite
+  lock and power, or let it straighten.
+- **The road**: the car can turn all the way round and drive back down the road. The guard rails are
+  walls: hitting one at an angle costs the speed going into it and lines the car up along it, facing
+  up or down the road, whichever is nearer, with a bang and a burst of sparks. Pressing on along it
+  grinds (a scraping sound, a stream of sparks, about 0.5 g of drag). The traffic around you follows
+  the way you are going: going back down the road, it is kept and spawned ahead of you there.
+- **Grip**: mu comes from the vehicle (`tyreGrip` in `game/models.hpp`: 1.0 for the cruiser and
+  underbone up to 2.6 for the F1 car's downforce) times the world (Suburb 1.0, Night 0.92, Desert
+  0.85, Snow 0.5). The world's grip also caps the brakes.
+- **Turning costs speed**: the tyres' forces along the path (scrub, much more in a slide) go into the
+  simulation as an equivalent uphill grade, so the engine and gearbox feel it.
 - **Body motion**: a bike leans into the turn as far as its lateral acceleration needs; a car rolls out
-  of it. The nose dives under braking and squats under power (gear changes show), and the heading
-  follows the path on a spring, so a flick overshoots slightly.
+  of it. The nose dives under braking and squats under power (gear changes show).
 
 - **Wheelies** (bikes): the bike and rider pivot about the rear tyre. Drive force lifts the front
   through the centre of mass's height and gravity holds it down, balanced so the front lifts at the

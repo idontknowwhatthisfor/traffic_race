@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
     soundSettings snd;
     snd.load();
     int soundRow = 0;  // the pause screen's selected row: the sound sliders, then the steering
-    const int PAUSE_ROWS = soundSettings::COUNT + 1;
+    const int PAUSE_ROWS = soundSettings::COUNT + 2;  // + steering, traction control
     hudKit hud{&window, &font, {}};
 
     enum class screen { menu, loading, run, paused };
@@ -476,6 +476,10 @@ int main(int argc, char **argv) {
                         snd.manualSteer = !snd.manualSteer;
                         snd.save();
                         g.manualSteer = snd.manualSteer;
+                    } else if (d && soundRow == soundSettings::COUNT + 1) {  // traction control on <-> off
+                        snd.tractionControl = !snd.tractionControl;
+                        snd.save();
+                        g.tractionControl = snd.tractionControl;
                     } else if (d) {
                         snd.change(soundRow, d);
                         applySound();
@@ -534,6 +538,7 @@ int main(int argc, char **argv) {
             g.fx = &fx;
             g.pmodel = playerModelFor(list[vIdx]->id, t->bike);
             g.manualSteer = snd.manualSteer;
+            g.tractionControl = snd.tractionControl;
             ren.setEnvironment(*g.env);
             g.begin(opt.seed ? opt.seed : static_cast<std::uint32_t>(std::time(nullptr)));
             g.pv->startAudio(muted || !opt.screenshot.empty());
@@ -697,6 +702,9 @@ int main(int argc, char **argv) {
                 bar(H - 112.f, "GAS", static_cast<float>(p.sim.pedal), sf::Color(245, 150, 60));
                 bar(H - 96.f, "BRAKE", d.brake ? 1.f : 0.f, sf::Color(235, 70, 70));
                 bar(H - 80.f, "CLUTCH", static_cast<float>(1.0 - d.clutch), sf::Color(80, 140, 240));
+                // traction control's light: lit while it cuts the power or holds the tail; "TC OFF" when off
+                if (!g.tractionControl) hud.text("TC OFF", bx + bw + 12.f, H - 100.f, 13, sf::Color(255, 150, 60), 0.f, 1.f);
+                else if (g.tcActive) hud.text("TC", bx + bw + 12.f, H - 100.f, 15, sf::Color(255, 210, 60), 0.f, 1.f);
             }
             // the engine
             hud.text(std::string(p.type->name) + (p.type->hudTag && *p.type->hudTag ? std::string("  ") + p.type->hudTag : ""), 16, H - 46.f, 15, sf::Color(230, 230, 240), 0.f, 1.f);
@@ -733,8 +741,8 @@ int main(int argc, char **argv) {
                 hud.text("PAUSED", W / 2, H / 2 - 150.f, 60, sf::Color::White, 0.5f, 3.f);
                 hud.text("P / Enter resume     R restart     Esc menu", W / 2, H / 2 - 70.f, 18, sf::Color(220, 220, 230), 0.5f, 1.f);
                 // sound settings
-                const float bx = W / 2 - 220.f, y0 = H / 2 - 20.f;
-                hud.rect(bx - 20.f, y0 - 40.f, 480.f, 40.f + PAUSE_ROWS * 40.f + 80.f, sf::Color(0, 0, 0, 150));
+                const float bx = W / 2 - 220.f, y0 = H / 2 + 10.f;
+                hud.rect(bx - 20.f, y0 - 40.f, 480.f, 40.f + PAUSE_ROWS * 40.f + 100.f, sf::Color(0, 0, 0, 150));
                 hud.text("SOUND", W / 2, y0 - 32.f, 18, sf::Color(255, 210, 60), 0.5f, 1.f);
                 for (int r = 0; r < soundSettings::COUNT; r++) {
                     bool sel = r == soundRow;
@@ -755,10 +763,26 @@ int main(int argc, char **argv) {
                     sf::Color c = sel ? sf::Color(255, 220, 90) : sf::Color(225, 225, 235);
                     hud.text("STEERING", bx, y, 18, c);
                     hud.text(snd.manualSteer ? "< MANUAL >" : "< ASSISTED >", bx + 440.f, y, 18, c, 1.f);
-                    hud.text(snd.manualSteer ? "full lock at any speed: steer with care" : "full lock turns as hard as the grip allows",
-                             W / 2, y + 30.f, 13, sf::Color(190, 195, 205), 0.5f, 1.f);
                 }
-                hud.text("Up/Down choose   Left/Right change", W / 2, y0 + PAUSE_ROWS * 40.f + 46.f, 14, sf::Color(200, 200, 210), 0.5f, 1.f);
+                {  // traction (and stability) control
+                    int r = soundSettings::COUNT + 1;
+                    bool sel = r == soundRow;
+                    float y = y0 + r * 40.f + 10.f;
+                    if (sel) hud.rect(bx - 10.f, y - 4.f, 460.f, 34.f, sf::Color(255, 210, 60, 50));
+                    sf::Color c = sel ? sf::Color(255, 220, 90) : sf::Color(225, 225, 235);
+                    hud.text("TRACTION CTRL", bx, y, 18, c);
+                    hud.text(snd.tractionControl ? "< ON >" : "< OFF >", bx + 440.f, y, 18, c, 1.f);
+                }
+                {  // what the selected driving setting does
+                    const char *help = soundRow == soundSettings::COUNT
+                                           ? (snd.manualSteer ? "manual: full lock at any speed, steer with care" : "assisted: full lock turns as hard as the grip allows")
+                                       : soundRow == soundSettings::COUNT + 1
+                                           ? (snd.tractionControl ? "on: cuts the power before the wheels spin, holds the tail in line"
+                                                                  : "off: too much power or a lift mid-turn steps the tail out")
+                                           : "";
+                    hud.text(help, W / 2, y0 + PAUSE_ROWS * 40.f + 14.f, 13, sf::Color(190, 195, 205), 0.5f, 1.f);
+                }
+                hud.text("Up/Down choose   Left/Right change", W / 2, y0 + PAUSE_ROWS * 40.f + 40.f, 14, sf::Color(200, 200, 210), 0.5f, 1.f);
             }
         }
         window.popGLStates();

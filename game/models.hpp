@@ -435,6 +435,38 @@ inline float tyreGrip(const std::string &id, bool bike) {
     return bike ? 1.2f : 1.1f;
 }
 
+// the player's chassis for the two-axle handling: which wheels are driven, the share of the weight
+// on the front axle, the centre of mass's height and the slip angle where the tyres grip hardest
+enum class driveLayout { fwd, rwd, awd };
+struct chassis {
+    driveLayout drive = driveLayout::rwd;
+    float frontW = 0.5f;     // share of the weight on the front axle, at rest
+    float cogH = 0.5f;       // m above the road
+    float slipPeak = 0.12f;  // rad: the tyres' peak (more is a slide)
+    float awdRear = 0.6f;    // all-wheel drive: share of the drive to the rear
+    float brakeFront = 0.65f; // share of the braking on the front axle
+    float rearGrip = 1.06f;  // the rear tyres' sideways grip against the front's: a touch more, so the car
+                             // understeers at the limit (as road cars are set up) and holds steady there
+};
+inline chassis chassisFor(const std::string &id, bool bike) {
+    auto is = [&](const char *p) { return id.rfind(p, 0) == 0; };  // tuned versions share the base's
+    chassis c;
+    if (bike) {
+        c.drive = driveLayout::rwd; c.cogH = 0.70f; c.slipPeak = 0.15f; c.brakeFront = 0.7f; c.rearGrip = 1.1f;
+        c.frontW = is("road-glide") ? 0.45f : is("mxking") ? 0.42f : 0.52f;
+        return c;
+    }
+    if (is("inline4")) { c.drive = driveLayout::fwd; c.frontW = 0.62f; c.cogH = 0.55f; }          // Honda Fit
+    else if (is("rs3")) { c.drive = driveLayout::awd; c.frontW = 0.59f; c.cogH = 0.50f; c.awdRear = 0.5f; }  // quattro, front-heavy
+    else if (is("rb26")) { c.drive = driveLayout::awd; c.frontW = 0.56f; c.cogH = 0.48f; c.awdRear = 0.7f; } // ATTESA: rear-biased
+    else if (is("mustang")) { c.frontW = 0.55f; c.cogH = 0.52f; }
+    else if (is("lfa")) { c.frontW = 0.48f; c.cogH = 0.45f; }                                     // front-mid V10, rear transaxle
+    else if (is("agera") || is("laferrari")) { c.frontW = 0.42f; c.cogH = 0.40f; }               // mid-engined
+    else if (is("ca2006")) { c.frontW = 0.46f; c.cogH = 0.30f; c.slipPeak = 0.08f; }            // F1: stiff, low
+    else { c.frontW = 0.55f; c.cogH = 0.50f; }
+    return c;
+}
+
 // the traffic: kinds and their paint variants
 enum class trafficKind { hatch, sedan, suv, pickup, van, taxi, bus, boxTruck, semi, bike, count };
 

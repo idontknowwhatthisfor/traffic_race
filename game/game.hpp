@@ -89,7 +89,17 @@ struct game {
     float steerIn = 0.f;      // -1..1, ramped from the on/off keys
     bool manualSteer = false; // steering setting (pause screen): full lock at any speed, no grip matching
     bool handbrake = false;   // held this frame (and the run is live)
-    bool drifting = false;    // the tail is out: the body points off the path (handbrake, then held with the steering)
+    bool drifting = false;    // the body points well off its path (the tail out)
+    chassis ch;               // the vehicle's axles (chassisFor)
+    float slipF = 0.f, slipR = 0.f;  // the axles' slip angles, rad
+    float aDrive = 0.f;       // the simulation's acceleration along the road (drive, less the brakes and drag), m/s^2
+    float vEnd = 0.f;         // the speed after last frame's knocks (to measure aDrive from)
+    bool wheelspin = false;   // the driven wheels asked for more than they grip
+    float rearUse = 0.f, frontUse = 0.f;  // drive force against the axle's grip
+    bool tractionControl = true;  // the setting (pause screen)
+    float tcCut = 1.f;        // traction control's throttle factor
+    bool tcActive = false;
+    bool escActive = false;   // stability control braking a wheel this frame
     float steerAng = 0.f;     // the front wheels' angle, rad (steerIn x the lock allowed at this speed)
     float vFwd = 0.f;         // speed along the road, m/s (< 0: going back down it)
     int travel = 1;           // which way along the road we are going: +1 up it, -1 back down (with some hysteresis)
@@ -179,7 +189,11 @@ struct game {
         px = laneX(2); latV = 0.f; apTarget = -1; apChanges = apCuts = apAborts = 0; yaw = 0.f; lean = 0.f;
         steerIn = steerAng = psi = aLat = aLong = gripUse = slide = 0.f;
         keyGrip = -1.f;
-        handbrake = drifting = false;
+        handbrake = drifting = wheelspin = tcActive = false;
+        slipF = slipR = aDrive = rearUse = frontUse = 0.f;
+        tcCut = 1.f;
+        ch = chassisFor(pv->type ? pv->type->id : "", pv->isBike());
+        vEnd = static_cast<float>(pv->speed());
         vFwd = wallImpact = scrape = sparkDebt = 0.f;
         travel = 1;
         wallSide = 0;
@@ -188,6 +202,7 @@ struct game {
         yawRate = pitch = pitchRate = 0.f;
         wheelie = wheelieRate = wheelieRun = 0.f;
         loopedOut = false;
+        fallen = false;
         clutchLaunch = stallShown = false;
         mu = tyreGrip(pv->type ? pv->type->id : "", pv->isBike()) * (env ? env->grip : 1.f);
         pv->setGrip(mu);
@@ -200,6 +215,8 @@ struct game {
         pv->preroll(startKmh);
         pz = z0 = pv->sim.drive.distance;
         vPrev = pv->speed();
+        vEnd = static_cast<float>(pv->speed());
+        aDrive = 0.f;
         pv->sim.drive.wheelieControl = wheelieAssist;
         lastMsgTime = pv->sim.time;
         traffic.cat = cat;
@@ -431,18 +448,21 @@ struct game {
     }
 
     // ---- handling: the lateral side of the vehicle (the engine simulation does the longitudinal) ----
-    // A bicycle model. The keys are on/off, so the wheel turns in at a finite rate and comes back
-    // faster. The front wheels' angle asks for a yaw rate v tan(delta) / wheelbase, so a path
-    // curving at v^2 tan(delta) / wheelbase sideways: holding the key keeps turning the car further,
-    // and letting go leaves it pointing where it got to (steer back to straighten up). Full lock is
-    // the vehicle's own at parking speeds; at speed the keys get less of it (as a driver's hands
-    // would), enough to ask for a bit more than the tyres can grip, so holding a key at speed slides.
-    // The tyres push toward the demand only up to the friction circle, mu * g, less whatever braking
-    // or accelerating uses; asking for more makes them slide (and slide friction is lower, so a slide
-    // holds on until the demand drops). Turning scrubs speed through the simulation, a lot more while
-    // sliding. The body rolls / leans and pitches with the accelerations and its heading follows the
-    // path on a spring. The car can turn all the way round (and drive back down the road). The road's
-    // edge is a wall: hitting it at an angle costs the speed into it and lines the car up along it.
+    // A two-axle (single-track) model. The body has a heading (yaw) and a rotation rate, its path a
+    // direction (psi) the simulation's speed runs along; the difference is the body's slip angle.
+    // Each axle's tyres see their own slip angle (the front's less the steering) and push sideways
+    // along a curve that peaks at chassis::slipPeak and falls off a little past it, up to what that
+    // axle can grip: mu times its load (the static split, shifted forward under braking and back under
+    // power), less the force it already passes along the road (drive on the driven wheels, braking by
+    // the bias, a locked rear under the handbrake). The sideways forces turn the path; their moment
+    // about the centre of mass turns the body. So a front that runs out first understeers, a rear
+    // that runs out first (lifting or braking mid-turn, too much power, the handbrake) lets the tail
+    // come round, and opposite lock catches it. The engine's drive beyond the driven axle's grip is
+    // wheelspin: lost (the simulator's wheels can't spin, so the speed it would have made is taken off)
+    // and leaving that axle no sideways grip; traction control cuts the throttle before that. Below a
+    // walking pace the car just follows its wheels. The keys are on/off, so the wheel turns in at a
+    // finite rate and comes back faster. The body rolls / leans and pitches with the accelerations. The
+    // car can turn all the way round; the guard rails are walls (see railEffects).
     float wheelbase() const {
         float lo = 0.f, hi = 0.f;
         for (const vec3 &w : pmodel.wheels) { lo = std::min(lo, w.z); hi = std::max(hi, w.z); }
@@ -464,17 +484,21 @@ struct game {
     // allow without sliding. Grip that goes faster than the driver can follow (braking or flooring it
     // mid-turn, a wheelie) still breaks them loose; a slide eases off enough to catch it
     float steerLock(float v) const {
-        float lock = pv->isBike() ? 0.45f : 0.6f;  // rad: ~26 / ~34 degrees at the road wheel
+        float lock = fullLock();
         if (manualSteer) return lock;  // the driver's own hands: full lock is full lock, at any speed
         float grip = keyGrip > 0.f ? keyGrip : availGrip();
-        float aKeys = (sliding ? 0.8f : 0.95f) * grip;  // full keys ask for this sideways, m/s^2
+        float aKeys = (sliding ? 0.8f : 0.92f) * grip;  // full keys ask for this sideways, m/s^2
+        // the path's curve (the two axles slip about as much as each other, so that is the wheels' angle)
         return std::min(lock, std::atan(wheelbase() * aKeys / std::max(v * v, 1.f)));
     }
+    float fullLock() const { return pv->isBike() ? 0.45f : 0.6f; }  // rad: ~26 / ~34 degrees at the road wheel
     // a sideways speed, keeping the direction of travel along the road (up or down it)
     void setLatV(float lv, float v) {
         float a = std::asin(std::clamp(lv / std::max(v, 1.f), -0.99f, 0.99f));
         psi = std::cos(psi) >= 0.f ? a : PI - a;
         latV = std::max(v, 1.f) * std::sin(psi);
+        yaw = psi;  // knocked straight
+        yawRate = 0.f;
     }
     static inline const float RAIL_X = ROAD_HALF + 0.9f - 0.07f;  // the rails' inner face (see the renderer's rails)
 
@@ -546,6 +570,14 @@ struct game {
     // the body's angle off its path (+: the nose to +x of where it is going)
     float bodySlip() const { return std::atan2(std::sin(yaw - psi), std::cos(yaw - psi)); }
 
+    // the tyres' sideways force for a slip angle, per unit mass, toward -slip: rising to `cap` at the
+    // peak slip angle and falling to 90% of it well past (a sliding tyre grips a little less)
+    float tyre(float slip, float cap) const {
+        float x = std::fabs(slip) / ch.slipPeak;
+        float f = x < 1.f ? x * (2.f - x) : 1.f - 0.1f * std::min(1.f, (x - 1.f) / 2.f);
+        return (slip > 0.f ? -1.f : 1.f) * cap * f;
+    }
+
     void handling(float dt, float steerGoal, float v, bool hbIn = false) {
         const float g = 9.81f;
         bool bike = pv->isBike();
@@ -557,33 +589,124 @@ struct game {
         // the driver feels the grip change over ~0.3 s; a slide is felt at once (and eased off)
         if (keyGrip <= 0.f || sliding) keyGrip = std::min(keyGrip > 0.f ? keyGrip : avail, avail);
         keyGrip += (avail - keyGrip) * std::min(1.f, dt / 0.3f);
-        steerAng = steerIn * steerLock(v);
-
-        float want = v * v * std::tan(steerAng) / wheelbase();  // the curve the wheels ask for
-        if (!live) want = -latV * 3.f;  // crashed: the car just runs out of sideways speed
-        // the handbrake locks the rear wheels: they slide, so the tail comes round with the steering
-        // and the body points off its path. Its tyres, sliding sideways, drag the path round toward
-        // where the body points (a drift). Let go and the drift holds while the steering holds it,
-        // and straightens as the front tyres pull it in (faster with opposite lock)
-        handbrake = live && hbIn && v > 2.f;
-        float beta = bodySlip();
-        if (handbrake && v > 4.f) drifting = true;
-        if (drifting && (!live || v < 3.f || (!handbrake && std::fabs(beta) < 0.06f))) drifting = false;
-        if (drifting) {
-            if (handbrake) avail *= 0.6f;  // the rear tyres locked: sliding friction only
-            want = std::clamp(beta * v * 4.f, -avail, avail);
-            gripUse = 1.3f;  // the tyres are sliding: squeal, scrub
-            sliding = true;
+        float lockNow = steerLock(v);
+        // opposite lock: steering against a slide (toward the path) gets as much as the slide's angle
+        // and a little more, to catch it
+        float slipNow = bodySlip();
+        handbrake = live && hbIn && v > 0.5f;
+        if (!bike) {
+            if (steerIn * slipNow < 0.f) lockNow = std::max(lockNow, std::min(fullLock(), std::fabs(slipNow) + 0.05f));
+            if (handbrake) lockNow = std::max(lockNow, 0.6f * fullLock());  // yanking it round on purpose
         } else {
-            gripUse = std::fabs(want) / avail;
-            if (!sliding && gripUse > 1.f && v > 8.f) sliding = true;
-            else if (sliding && (gripUse < 0.9f || v < 6.f)) sliding = false;
+            // a bike steers by leaning: at speed the bars only turn as far as the grip's curve and a
+            // little slip (a degree or two at 100 km/h), however hard they're pushed, manual steering too
+            lockNow = std::min(lockNow, std::atan(wheelbase() * mu * g / std::max(v * v, 1.f)) + 0.03f);
         }
-        if (handbrake && v > 1.f) pv->knock(std::max(0.f, 1.f - 0.45f * mu * g * dt / v));  // the locked rears brake
-        aLat = std::clamp(want, -avail, avail);
-        // the path turns at aLat / v; standing still, it turns with the wheels as the car creeps
+        steerAng = steerIn * lockNow;
+
+        // the axles: where the centre of mass sits between them, and the loads on them (per unit mass)
+        float L = wheelbase(), b = ch.frontW * L, a = L - b;  // a: centre of mass to the front axle, b: to the rear
+        float k2 = 0.9f * a * b;                              // yaw inertia / mass (radius of gyration squared)
+        float muG = mu * g;
+        float aL = std::clamp(aLong, -muG, muG);
+        float nF = std::max(0.f, g * b / L - aL * ch.cogH / L), nR = std::max(0.f, g * a / L + aL * ch.cogH / L);
+        if (wheelie > 0.05f) { nR += nF * 0.9f; nF *= 0.1f; }  // the front wheel up: the rear carries it
+        // what each axle passes along the road: the drive (on the driven wheels) or the brakes (by the bias)
+        float driveF = 0.f, driveR = 0.f, fxF = 0.f, fxR = 0.f;
+        if (aDrive > 0.f) {
+            float rearShare = ch.drive == driveLayout::fwd ? 0.f : ch.drive == driveLayout::rwd ? 1.f : ch.awdRear;
+            driveF = aDrive * (1.f - rearShare);
+            driveR = aDrive * rearShare;
+        } else {
+            fxF = -aDrive * ch.brakeFront;
+            fxR = -aDrive * (1.f - ch.brakeFront);
+        }
+        // wheelspin: drive beyond an axle's grip is lost, and that axle is all used up along the road
+        float spinF = std::max(0.f, driveF - mu * nF), spinR = std::max(0.f, driveR - mu * nR);
+        wheelspin = live && (spinF + spinR) > 0.3f && v > 0.5f;
+        fxF = std::max(fxF, std::min(driveF, mu * nF));
+        fxR = std::max(fxR, std::min(driveR, mu * nR));
+        if (spinF > 0.f) fxF = mu * nF;
+        if (spinR > 0.f) fxR = mu * nR;
+        if (live && v > 0.5f && spinF + spinR > 0.f) pv->knock(std::max(0.f, 1.f - (spinF + spinR) * dt / v));
+        if (handbrake) fxR = 0.95f * mu * nR;  // locked: nearly all of the rear's grip goes along the road
+        auto sideCap = [&](float n, float fx) { float m = mu * n; return std::sqrt(std::max(m * m - fx * fx, 0.01f * m * m)); };
+        float capF = sideCap(nF, fxF), capR = handbrake ? 0.3f * mu * nR : ch.rearGrip * sideCap(nR, fxR);
+        if (handbrake && v > 1.f) pv->knock(std::max(0.f, 1.f - fxR * dt / v));  // the locked rears brake
+
+        // sub-steps: the tyres' forces change fast against the body's motion
+        const int N = 8;
+        float h = dt / N, cd = std::cos(steerAng), sd = std::sin(steerAng);
+        float aPerp = 0.f, aAlong = 0.f, escUse = 0.f;
+        // stability control (with traction control): braking single wheels gives a yaw moment that
+        // keeps the body turning with its path, so the tail can't run away (not while the handbrake is held)
+        bool esc = tractionControl && live && !handbrake && v > 6.f;
+        const float escMax = 0.35f * mu * g * 0.8f / k2;  // rad/s^2: one wheel braked at ~0.35 g, half a track out
         float vt = std::max(v, 0.5f);
-        psi += aLat / vt * dt;
+        float lowS = std::clamp((v - 1.5f) / 3.f, 0.f, 1.f);  // 0: walking pace, the car follows its wheels
+        for (int i = 0; i < N; i++) {
+            float beta = bodySlip();
+            float u = v * std::cos(beta), w = -v * std::sin(beta);  // the body's forward and rightward speeds
+            float uu = std::max(std::fabs(u), 2.f);
+            float dirU = u >= 0.f ? 1.f : -1.f;
+            slipF = std::atan2(w + a * yawRate, uu) - steerAng * dirU;
+            slipR = std::atan2(w - b * yawRate, uu);
+            float fF = tyre(slipF, capF), fR = tyre(slipR, capR);
+            if (!live && v < 0.5f) fF = fR = 0.f;
+            float fy = fF * cd + fR;                                // sideways on the body
+            float rdot = (a * fF * cd - b * fR) / k2;               // turning it
+            if (esc) {
+                float pathRate = fy * std::cos(beta) / vt;
+                float e = std::clamp(-3.f * (yawRate - pathRate) - 4.f * beta, -escMax, escMax);
+                if (std::fabs(beta) > 0.03f || std::fabs(yawRate - pathRate) > 0.1f) { rdot += e; escUse += std::fabs(e) / escMax / N; }
+            }
+            float cb = std::cos(beta), sb = std::sin(beta);
+            float perp = fy * cb, along = -fy * sb - fF * sd * cb;  // across and along the path
+            psi += perp / vt * h;
+            yawRate += rdot * h;
+            if (lowS < 1.f) {
+                // at a walking pace the slip angles mean little: the body turns with its wheels and the
+                // path follows the body
+                float rk = v * std::tan(steerAng) / L * dirU;
+                yawRate = lowS * yawRate + (1.f - lowS) * rk;
+                psi += bodySlip() * (1.f - lowS) * std::min(1.f, h * 10.f);
+            }
+            yaw += yawRate * h;
+            aPerp += perp / N;
+            aAlong += along / N;
+        }
+        // the engine pushes along the nose, but the simulation puts its drive along the path: with the
+        // body off its path the push's sideways part turns the path toward the nose (power holds a
+        // drift) and the rest of it goes (a car facing back brakes its backward slide with the throttle)
+        {
+            float beta = bodySlip();
+            float push = std::max(0.f, std::min(aDrive, mu * g));
+            if (live && push > 0.f && v > 0.5f && std::fabs(beta) > 0.02f) {
+                psi += push * std::sin(beta) / vt * dt;
+                pv->knock(std::max(0.f, 1.f - push * (1.f - std::cos(beta)) * dt / v));
+                aPerp += push * std::sin(beta);
+            }
+            // stopped with the nose the wrong way: it sets off along the nose
+            if (v < 0.8f && std::cos(beta) < 0.f) psi = yaw;
+        }
+        aLat = aPerp;
+        escActive = escUse > 0.05f;
+        if (escUse > 0.f && v > 1.f) pv->knock(std::max(0.f, 1.f - 0.35f * mu * g * escUse * dt / v));  // the braked wheel
+        // the driven axles' grip used, along and across together (the friction circle)
+        if (!handbrake) {
+            float lastF = tyre(slipF, capF), lastR = tyre(slipR, capR);
+            rearUse = std::hypot(std::max(0.f, driveR), lastR) / std::max(ch.rearGrip * mu * nR, 0.1f);
+            frontUse = std::hypot(std::max(0.f, driveF), lastF) / std::max(mu * nF, 0.1f);
+        }
+        // how hard the tyres work: the larger slip angle against their peak
+        gripUse = std::max(std::fabs(slipF), std::fabs(slipR)) / ch.slipPeak;
+        if (!sliding && gripUse > 1.05f && v > 8.f) sliding = true;  // (not the scrub of full lock at a crawl)
+        else if (sliding && (gripUse < 0.9f || v < 6.f)) sliding = false;
+        if (handbrake && v > 4.f) sliding = true;
+        drifting = live && v > 5.f && std::fabs(bodySlip()) > 0.12f;
+        // a bike can't slide far: past ~30 degrees off its path it goes down
+        if (bike && ph == phase::play && v > 4.f && std::fabs(bodySlip()) > BIKE_FALL_SLIP) lowside(v);
+
         // keep the angles within a turn of the road (the body's heading moves with the path's)
         if (std::fabs(psi) > PI) {
             float turn = (psi > 0.f ? 2.f : -2.f) * PI;
@@ -605,33 +728,27 @@ struct game {
             yaw += along - psi;
             psi = along;
             latV = 0.f;
+            yawRate *= 0.5f;
         }
         px = std::clamp(px, -edge, edge);
 
-        // how hard the tyres work: a little near the limit, fully when sliding (the squeal, the scrub)
-        float slideGoal = live && v > 8.f ? std::clamp((gripUse - 0.85f) / 0.15f, 0.f, 1.f) * 0.35f + (sliding ? 0.65f * std::min(1.f, gripUse - 0.85f) : 0.f) : 0.f;
+        // the squeal and the scrub: a little near the peak, fully past it
+        float slideGoal = live && v > 6.f ? std::clamp((gripUse - 0.8f) / 0.2f, 0.f, 1.f) * 0.35f + (sliding ? 0.65f * std::min(1.f, gripUse - 0.8f) : 0.f) : 0.f;
+        if (wheelspin) slideGoal = std::max(slideGoal, 0.6f);
         slide += (slideGoal - slide) * std::min(1.f, dt * 10.f);
-        pv->setCorneringDrag(live ? (0.04f + 0.35f * slide) * std::fabs(aLat) : 0.0);
+        pv->setCorneringDrag(live ? std::max(0.f, -aAlong) + (0.03f + 0.2f * slide) * std::fabs(aLat) : 0.0);
 
-        // heading: the path's angle, plus the nose pushed into the turn while it slides (understeer
-        // scrub), on a slightly underdamped spring so a flick overshoots and settles
-        float path = psi;
-        float scrub = sliding && !bike ? (want > 0.f ? 1.f : -1.f) * std::min(gripUse - 0.9f, 1.f) * 0.12f : 0.f;
-        if (drifting) {
-            // the body turns with the path, plus what the steering swings it by: with the handbrake
-            // the tail comes round freely; without, the front tyres pull it back in line
-            float swing = 2.4f * std::min(1.f, v / 12.f);  // rad/s of rotation at full lock
-            float goal = aLat / vt + steerIn * swing - (handbrake ? 0.f : 3.f * beta);  // held at full lock it settles near 45 degrees
-            yawRate += (goal - yawRate) * std::min(1.f, dt * 6.f);
-            yaw += yawRate * dt;
-        } else {
-            float wY = 10.f, zY = 0.5f;
-            yawRate += (wY * wY * (path + scrub - yaw) - 2.f * zY * wY * yawRate) * dt;
-            yaw += yawRate * dt;
-        }
+        // traction control: cut the throttle as a driven axle nears its grip (the drive and the cornering
+        // together), and hard when the tail steps out under power (for next frame's pedal)
+        float use = std::max(driveR > 0.2f ? rearUse : 0.f, driveF > 0.2f ? frontUse : 0.f);
+        bool tailOut = ch.drive != driveLayout::fwd && std::fabs(slipR) > 1.05f * ch.slipPeak && driveR > 0.3f && !handbrake;
+        if (tractionControl && live && (use > 0.88f || tailOut)) tcCut = std::max(0.f, tcCut - dt * (tailOut ? 10.f : 6.f) * (1.f + 4.f * std::max(0.f, use - 0.88f)));
+        else tcCut = std::min(1.f, tcCut + dt * 2.f);
+        tcActive = tractionControl && (tcCut < 0.97f || escActive);
 
         // a bike leans into the turn as far as the acceleration needs; a car rolls out of it
         float leanGoal = bike ? std::clamp(-std::atan(aLat / g), -0.8f, 0.8f) : std::clamp(aLat * 0.009f, -0.08f, 0.08f);
+        if (fallen) leanGoal = fallSide * 1.45f;  // down on its side
         lean += (leanGoal - lean) * std::min(1.f, dt * (bike ? 8.f : 6.f));
         // nose dives under braking, squats under power, on a soft spring (a little bounce)
         float pitchGoal = std::clamp(-aLong * (bike ? 0.004f : 0.007f), -0.06f, 0.08f);
@@ -803,6 +920,33 @@ struct game {
         if (wheelie > WHEELIE_LOOP) loopOut();
     }
 
+    static constexpr float BIKE_FALL_SLIP = 0.52f;  // rad (30 degrees): a bike's rear sliding further than this goes down
+    bool fallen = false;  // the bike is lying on its side (after a lowside)
+    float fallSide = 1.f;
+    // the bike's rear slid out past the point of no return: down it goes, sliding on its side
+    void lowside(float v) {
+        crashInfo = "lowsided at " + std::to_string(static_cast<int>(v * 3.6f)) + " km/h, sliding " +
+                    std::to_string(static_cast<int>(std::fabs(bodySlip()) * 57.3f)) + " degrees";
+        shake = 1.f;
+        if (fx) fx->play(fx->crashB);
+        // it falls toward the inside of the slide (the side the path turns to)
+        fallSide = bodySlip() > 0.f ? 1.f : -1.f;
+        if (mode == gameMode::freeRide) {
+            // keep riding: picked back up, pointing where it is going, most of the speed gone
+            pv->knock(0.35);
+            yaw = psi;
+            yawRate = 0.f;
+            say("LOWSIDE!", rgb(255, 80, 60));
+            st.crashes++;
+            return;
+        }
+        st.crashes++;
+        fallen = true;
+        ph = phase::crashed;
+        crashT = 0.f;
+        overReason = "LOWSIDE";
+    }
+
     void loopOut() {
         st.loopOuts++;
         shake = 1.f;
@@ -868,6 +1012,7 @@ struct game {
             if (countdown <= 0.f) ph = phase::play;
         } else if (ph == phase::play) {
             pv->pedal = in.gas ? 1.0 : 0.0;
+            if (tractionControl) pv->pedal *= tcCut;
             // wheelie control also watches the pitch (like a real one's IMU): the simulator's trims the
             // drive to the lift threshold, which in 1st can't stop a front that's already coming up
             if (pv->isBike() && pv->sim.drive.wheelieOn() && wheelie > 0.01f)
@@ -883,6 +1028,8 @@ struct game {
         clutchAndStarter(in);
         pv->advance(dt);
         v = static_cast<float>(pv->speed());
+        // what the simulation did to the speed this step (from where last frame's knocks left it)
+        if (dt > 0.f) aDrive += (std::clamp((v - vEnd) / dt, -40.f, 40.f) - aDrive) * std::min(1.f, dt / 0.05f);
         if (dt > 0.f) {
             float aNow = std::clamp(static_cast<float>((v - vPrev) / dt), -30.f, 30.f);
             aLong += (aNow - aLong) * std::min(1.f, dt / 0.12f);
@@ -978,6 +1125,7 @@ struct game {
             }
             t.relPrev = rel;
         }
+        vEnd = static_cast<float>(pv->speed());
     }
 
     void horn() {
@@ -1019,7 +1167,8 @@ struct highScores {
 struct soundSettings {
     // percent, in steps of 10
     int master = 100, engine = 100, effects = 100;
-    bool manualSteer = false;  // the steering setting (not a slider: the pause screen's row after them)
+    bool manualSteer = false;  // the steering setting (not a slider: the pause screen's rows after them)
+    bool tractionControl = true;  // traction and stability control
     std::string path = "settings.txt";
     static constexpr int COUNT = 3;
     static constexpr const char *NAMES[COUNT] = {"MASTER", "ENGINE", "EFFECTS"};
@@ -1034,11 +1183,12 @@ struct soundSettings {
             else if (k == "engine") engine = v;
             else if (k == "effects") effects = v;
             else if (k == "manualSteer") manualSteer = v != 0;
+            else if (k == "tractionControl") tractionControl = v != 0;
         }
     }
     void save() const {
         std::ofstream f(path);
-        f << "master " << master << "\nengine " << engine << "\neffects " << effects << "\nmanualSteer " << (manualSteer ? 1 : 0) << '\n';
+        f << "master " << master << "\nengine " << engine << "\neffects " << effects << "\nmanualSteer " << (manualSteer ? 1 : 0) << "\ntractionControl " << (tractionControl ? 1 : 0) << '\n';
     }
     void change(int i, int d) { int &v = at(i); v = std::clamp(v + d * 10, 0, 100); save(); }
 };

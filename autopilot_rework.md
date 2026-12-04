@@ -5,6 +5,22 @@ autopilot (`game::autopilot()`) was written for the old model. It needs the chan
 drives safely again. The lane-choice logic (lane values, `reachable`, the danger escape, speed
 control) is not the problem and should mostly stay as it is.
 
+## Update: two-axle handling
+
+Since this doc was first written, `handling()` has become a two-axle model: front and rear slip angles
+(`slipF`, `slipR`), per-axle loads and grip, wheelspin, and traction and stability control. The body's
+heading `yaw` is now separate from the path `psi`: the car can slide (`bodySlip()`). What it means for
+the work below:
+- In step 1.3, aim the **path** `psi` with the steering. In step 1, the body can point elsewhere
+  while sliding. Keep `|bodySlip()|` small (under ~3°) and don't ask for more than ~0.8 of `availGrip()`.
+- The step from the wheels' angle to the path's curve is no longer instant: the body has to rotate
+  first (about 0.2–0.4 s). Lead the steering accordingly.
+- `controls::handbrake` stays off. Traction control (`tractionControl`) is the player's setting; the
+  autopilot doesn't need it, but it helps if it's on.
+- Bikes now **lowside** (a crash) when their slip passes 30° (`BIKE_FALL_SLIP`), and their steering is
+  capped at speed. With the current autopilot, a bad lane cut lowsides the MX King at 78 km/h
+  (`make test`, mxking timetrial, seed 7).
+
 ## What changed in the steering
 
 | | Old | New |
