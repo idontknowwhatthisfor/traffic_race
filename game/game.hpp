@@ -629,6 +629,9 @@ struct game {
         const float g = 9.81f;
         bool bike = pv->isBike();
         bool live = ph == phase::play || ph == phase::countdown;
+        // v is the simulation's signed speed (negative reversing: the travel runs along -psi). sp is
+        // its size, for everything that only asks how fast
+        const float sp = std::fabs(v);
 
         float rate = (steerGoal * steerIn < 0.f || std::fabs(steerGoal) < std::fabs(steerIn)) ? 8.f : 4.f;
         steerIn += std::clamp(steerGoal - steerIn, -rate * dt, rate * dt);
@@ -640,7 +643,7 @@ struct game {
         // opposite lock: steering against a slide (toward the path) gets as much as the slide's angle
         // and a little more, to catch it
         float slipNow = bodySlip();
-        handbrake = live && hbIn && v > 0.5f;
+        handbrake = live && hbIn && sp > 0.5f;
         if (!bike) {
             if (steerIn * slipNow < 0.f) lockNow = std::max(lockNow, std::min(fullLock(), std::fabs(slipNow) + 0.05f));
             if (handbrake) lockNow = std::max(lockNow, 0.6f * fullLock());  // yanking it round on purpose
@@ -713,16 +716,16 @@ struct game {
         }
         // wheelspin: drive beyond an axle's grip is lost, and that axle is all used up along the road
         float spinF = std::max(0.f, driveF - mu * nF), spinR = std::max(0.f, driveR - mu * nR);
-        wheelspin = live && (spinF + spinR) > 0.3f && v > 0.5f;
+        wheelspin = live && (spinF + spinR) > 0.3f && sp > 0.5f;
         fxF = std::max(fxF, std::min(driveF, mu * nF));
         fxR = std::max(fxR, std::min(driveR, mu * nR));
         if (spinF > 0.f) fxF = mu * nF;
         if (spinR > 0.f) fxR = mu * nR;
-        if (live && v > 0.5f && spinF + spinR > 0.f) pv->knock(std::max(0.f, 1.f - (spinF + spinR) * dt / v));
+        if (live && sp > 0.5f && spinF + spinR > 0.f) pv->knock(std::max(0.f, 1.f - (spinF + spinR) * dt / sp));
         if (handbrake) fxR = 0.95f * mu * nR;  // locked: nearly all of the rear's grip goes along the road
         auto sideCap = [&](float n, float fx) { float m = mu * n; return std::sqrt(std::max(m * m - fx * fx, 0.01f * m * m)); };
         float capF = sideCap(nF, fxF), capR = handbrake ? 0.3f * mu * nR : ch.rearGrip * sideCap(nR, fxR);
-        if (handbrake && v > 1.f) pv->knock(std::max(0.f, 1.f - fxR * dt / v));  // the locked rears brake
+        if (handbrake && sp > 1.f) pv->knock(std::max(0.f, 1.f - fxR * dt / sp));  // the locked rears brake
         // the most a bike can corner: what the two tyres give with the frame's turning balanced (front
         // x a = rear x b), so a light front under power, or a light rear braking, limits it. The keys
         // ask for at most 80% of the lean that holds (a lean past it falls in)
@@ -743,8 +746,9 @@ struct game {
         // keeps the body turning with its path, so the tail can't run away (not while the handbrake is held)
         bool esc = tractionControl && live && !handbrake && v > 6.f;
         const float escMax = 0.35f * mu * g * 0.8f / k2;  // rad/s^2: one wheel braked at ~0.35 g, half a track out
-        float vt = std::max(v, 0.5f);
-        float lowS = std::clamp((v - 1.5f) / 3.f, 0.f, 1.f);  // 0: walking pace, the car follows its wheels
+        float vt = std::max(sp, 0.5f);
+        const float vs = v < 0.f ? -vt : vt;  // signed: a sideways pull turns the path the other way reversing
+        float lowS = std::clamp((sp - 1.5f) / 3.f, 0.f, 1.f);  // 0: walking pace, the car follows its wheels
         for (int i = 0; i < N; i++) {
             if (leanSteer) {
                 // the bike: the roll acceleration that brings the lean to the goal, the sideways pull
@@ -828,12 +832,12 @@ struct game {
             }
             float cb = std::cos(beta), sb = std::sin(beta);
             float perp = fy * cb, along = -fy * sb - fF * sd * cb;  // across and along the path
-            psi += perp / vt * h;
+            psi += perp / vs * h;
             yawRate += rdot * h;
             if (lowS < 1.f) {
                 // at a walking pace the slip angles mean little: the body turns with its wheels and the
                 // path follows the body
-                float rk = v * std::tan(steerAng) / L * dirU;
+                float rk = sp * std::tan(steerAng) / L * dirU;  // (u tan / L: the nose-wise speed)
                 yawRate = lowS * yawRate + (1.f - lowS) * rk;
                 psi += bodySlip() * (1.f - lowS) * std::min(1.f, h * 10.f);
             }
@@ -854,11 +858,11 @@ struct game {
                 aPerp += push * std::sin(beta);
             }
             // stopped with the nose the wrong way: it sets off along the nose
-            if (v < 0.8f && std::cos(beta) < 0.f) psi = yaw;
+            if (sp < 0.8f && std::cos(beta) < 0.f) psi = yaw;
         }
         aLat = aPerp;
         escActive = escUse > 0.05f;
-        if (escUse > 0.f && v > 1.f) pv->knock(std::max(0.f, 1.f - 0.35f * mu * g * escUse * dt / v));  // the braked wheel
+        if (escUse > 0.f && sp > 1.f) pv->knock(std::max(0.f, 1.f - 0.35f * mu * g * escUse * dt / sp));  // the braked wheel
         // the driven axles' grip used, along and across together (the friction circle)
         if (!handbrake) {
             float lastF = lastFF, lastR = lastFR;
@@ -871,10 +875,10 @@ struct game {
         leanUse += (leanUseNow - leanUse) * std::min(1.f, dt * 15.f);
         // a slide past the grip shakes it (a wobble through the bars)
         if (live && leanUseNow > 1.f) shake = std::max(shake, 0.06f + 0.25f * std::min(1.f, (leanUseNow - 1.f) / SLIDE_HOLD));
-        if (!sliding && gripUse > 1.05f && v > 8.f) sliding = true;  // (not the scrub of full lock at a crawl)
-        else if (sliding && (gripUse < 0.9f || v < 6.f)) sliding = false;
-        if (handbrake && v > 4.f) sliding = true;
-        drifting = live && v > 5.f && std::fabs(bodySlip()) > 0.12f;
+        if (!sliding && gripUse > 1.05f && sp > 8.f) sliding = true;  // (not the scrub of full lock at a crawl)
+        else if (sliding && (gripUse < 0.9f || sp < 6.f)) sliding = false;
+        if (handbrake && sp > 4.f) sliding = true;
+        drifting = live && sp > 5.f && std::fabs(bodySlip()) > 0.12f;
         // a bike can't slide far: past ~30 degrees off its path it goes down, and leaned over past
         // what any grip could hold it falls
         if (bike && ph == phase::play && v > 4.f && std::fabs(bodySlip()) > BIKE_FALL_SLIP) lowside(v);
@@ -907,7 +911,7 @@ struct game {
         px = std::clamp(px, -edge, edge);
 
         // the squeal and the scrub: a little near the peak, fully past it
-        float slideGoal = live && v > 6.f ? std::clamp((gripUse - 0.8f) / 0.2f, 0.f, 1.f) * 0.35f + (sliding ? 0.65f * std::min(1.f, gripUse - 0.8f) : 0.f) : 0.f;
+        float slideGoal = live && sp > 6.f ? std::clamp((gripUse - 0.8f) / 0.2f, 0.f, 1.f) * 0.35f + (sliding ? 0.65f * std::min(1.f, gripUse - 0.8f) : 0.f) : 0.f;
         if (wheelspin) slideGoal = std::max(slideGoal, 0.6f);
         slide += (slideGoal - slide) * std::min(1.f, dt * 10.f);
         pv->setCorneringDrag(live ? std::max(0.f, -aAlong) + (0.03f + 0.2f * slide) * std::fabs(aLat) : 0.0);
