@@ -55,7 +55,9 @@ Modelled on Traffic Racer's rules:
 
 - **Endless**: four lanes one way. Points accrue with speed above 50 km/h; above 100 km/h the rate is
   x1.5 (HIGH SPEED) and passing a car closely is a **near miss** (+100, or +200 for a **close call**
-  under 0.6 m), chained into unlimited combos within 3 s. One crash ends the run.
+  under 0.6 m), chained into unlimited combos within 3 s. One crash ends the run, but a glancing
+  contact from the side (changing lanes into a car, or one merging into you) is only a **scrape**: you
+  are pushed apart and lose 15% of your speed and the combo. Head-on and rear-end hits are crashes.
 - **Two-Way**: two lanes each way. Driving against the traffic in your lane doubles the rate (OPPOSITE
   LANE x2): an oncoming lane going up the road, or one of your own lanes going back down it. Near
   misses with oncoming traffic are worth +100 more.
@@ -85,15 +87,15 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   understeers, and a rear that runs out first lets the tail come round. That happens from lifting or
   braking mid-turn, too much power on a rear-driven car, or the handbrake. Opposite lock catches it.
   Each vehicle has its own layout (`chassisFor` in `game/models.hpp`): front-, rear- or all-wheel
-  drive, weight on the front, centre-of-mass height. The rear tyres grip a few percent more than the
-  front, so the cars understeer slightly at the limit, as road cars are set up to.
-- **Wheelspin**: the simulator's wheels can't spin, so drive beyond the driven axle's grip is taken
+  drive, weight on the front, centre-of-mass height. The rear tyres grip a quarter more than the
+  front, so the cars understeer at the limit and the tail stays put unless you provoke it.
+- **Wheelspin**: the simulator's wheels can't spin, so half the drive beyond the driven axle's grip is taken
   off the speed instead, and that axle has no sideways grip left. Too much power mid-corner steps the
   tail out of a rear-driven car, or pushes a front-driven one wide. The engine pushes along the nose,
   so power holds a drift and turns its path toward the nose.
 - **Traction control** (pause screen, on by default): cuts the throttle as a driven axle nears its
   grip (drive and cornering together), and hard when the tail steps out under power. It also does
-  stability control, braking single wheels for a yaw moment that keeps the body turning with its
+  stability control, braking single wheels (twice as hard as one wheel's brake alone would) for a yaw moment that keeps the body turning with its
   path, at some cost in speed. It stays out of the way while the handbrake is held, then catches the
   slide when you let go. A TC light next to the pedal bars shows when it acts ("TC OFF" when it's off).
 - **Steering**: the keys are on/off, so the front wheels turn in at a finite rate and return to centre
@@ -108,36 +110,38 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   tyres can hold right now) and the bars are turned to get there, which means **countersteering**:
   to lean right the front first flicks left and the bike drifts a touch left as it falls into the
   turn, then the bars turn in just enough to hold the lean. The lean is an inverted pendulum (gravity
-  pulls it over, the cornering pull stands it up), tipping in at a rate it can still stop at the goal,
-  so a full flick from one side to the other takes the best part of a second. The path is the bars'
+  pulls it over, the cornering pull stands it up), tipping in (half again quicker than its natural rate) at a rate it can still stop at the goal,
+  so a full flick from one side to the other takes under a second. The path is the bars'
   own curve, up to what the tyres give with the frame balanced between them: a light front under
   power, or a light rear braking, holds less lean. Below about 20 km/h (fully by 11), and with the front wheel up,
   the bars steer directly. Braking leaned over stands the bike up (the front tyre's braking force,
   off to the side of the steering axis, turns the bars in), so it runs wide rather than falling in,
-  and the brake key squeezes a bike's brakes on over 0.3 s instead of grabbing them. With traction control on, a bike also has the IMU aids that go with
+  and the brake key squeezes a bike's brakes on over 0.12 s instead of grabbing them. With traction control on, a bike also has the IMU aids that go with
   leaning: lean-aware traction control, cornering ABS (the brakes get only the grip the lean leaves)
   and engine-brake control (the throttle is cracked open when the engine would brake the rear too
-  hard). Leaned past what the tyres hold, they slide rather than let go: up to 45% past their grip
+  hard). Leaned past what the tyres hold, they slide rather than let go: up to 80% past their grip
   (at least half their usual grip, so power that lifts the front still leaves a moment) the bike
   holds its lean but runs wide, the rear steps out and the screen shakes; roll off (or off the
-  brakes) and it gathers itself up. Keep it on until the rear is 30 degrees out, or lean 60 degrees,
+  brakes) and it gathers itself up. Keep it on until the rear is 50 degrees out, or lean 70 degrees,
   and it goes down: a **lowside**, which is a crash
   (in Free Ride it costs most of your speed and you're picked back up). **Manual steering** turns
   the bars directly instead, on the tyre model above (up to the grip's curve plus a little slip at
-  speed), and the lean just follows the turn; there a rear sliding past 30 degrees off its path
+  speed), and the lean just follows the turn; there a rear sliding past 50 degrees off its path
   lowsides. Opposite lock and the handbrake get no extra lock on a bike.
 - **Handbrake** (Left Shift): locks the rear wheels. They brake on nearly all their grip and keep
   only 30% of it sideways, so the tail swings out with the steering (assisted steering allows at least
   60% of full lock while it's held). Let go and the rear grips again: hold the slide with opposite
   lock and power, or let it straighten.
 - **The road**: the car can turn all the way round and drive back down the road. The guard rails are
-  walls: hitting one at an angle costs the speed going into it and lines the car up along it, facing
-  up or down the road, whichever is nearer, with a bang and a burst of sparks. Pressing on along it
-  grinds (a scraping sound, a stream of sparks, about 0.5 g of drag). The traffic around you follows
+  walls: hitting one at an angle costs the speed going into it (at most 15% of it) and lines the car
+  up along it, facing up or down the road, whichever is nearer, glancing off a little, with a bang and
+  a burst of sparks. Pressing on along it grinds (a scraping sound, a stream of sparks, about 0.15 g
+  of drag). The traffic around you follows
   the way you are going: going back down the road, it is kept and spawned ahead of you there.
 - **Grip**: mu comes from the vehicle (`tyreGrip` in `game/models.hpp`: 1.0 for the cruiser and
-  underbone up to 2.6 for the F1 car's downforce) times the world (Suburb 1.0, Night 0.92, Desert
-  0.85, Snow 0.5). The world's grip also caps the brakes.
+  underbone up to 2.6 for the F1 car's downforce), made 25% more, times the world's grip, of which a
+  slippery road only takes half (Suburb 1.0, Night 0.96, Desert 0.93, Snow 0.75). The world's grip also caps the brakes (which are 30% stronger than the simulator's), though never
+  below what a grip of 0.8 would give, so the car still stops on snow and sand.
 - **Turning costs speed**: the tyres' forces along the path (scrub, much more in a slide) go into the
   simulation as an equivalent uphill grade, so the engine and gearbox feel it.
 - **Body motion**: a bike leans as its roll (above); a car rolls out of the turn.

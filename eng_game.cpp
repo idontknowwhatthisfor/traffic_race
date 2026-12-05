@@ -190,9 +190,9 @@ static int headlessTest(const gameOptions &o) {
     }
     if (!g.crashInfo.empty()) std::printf("crash: %s\n", g.crashInfo.c_str());
     double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
-    std::printf("result: %s after %.1f s: score %.0f, %.0f m, top %.0f km/h, %d near misses (best combo x%d), %d crash(es), %d checkpoint(s)\n",
+    std::printf("result: %s after %.1f s: score %.0f, %.0f m, top %.0f km/h, %d near misses (best combo x%d), %d crash(es), %d scrape(s), %d checkpoint(s)\n",
                 g.ph == phase::over ? g.overReason.c_str() : "still driving", g.st.time, g.st.score, g.st.distance, g.st.topKmh, g.st.nearMisses,
-                g.st.bestCombo, g.st.crashes, g.st.checkpoints);
+                g.st.bestCombo, g.st.crashes, g.st.scrapes, g.st.checkpoints);
     std::printf("perf: %d frames in %.2f s (%.1fx real time), slowest frame %.1f ms, up to %d traffic vehicles, traffic overlaps %d\n", frames, wall,
                 frames * dt / wall, worst * 1000.0, maxCars, overlaps);
     if (g.pv->isBike())

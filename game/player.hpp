@@ -106,11 +106,12 @@ struct playerVehicle {
     int gear() const { return sim.drive.gear; }
     bool isBike() const { return type && type->bike; }
 
-    // the road's grip caps the brakes (the simulator's brakes are a fixed deceleration): on snow they
-    // can't stop the car any harder than the tyres hold
+    // the brakes: the simulator's (a fixed deceleration) made BRAKE_BOOST stronger, capped by the
+    // road's grip, but never below what BRAKE_MIN_MU would give, so snow and sand still stop the car
+    static constexpr double BRAKE_BOOST = 1.3, BRAKE_MIN_MU = 0.8;
     double baseBrake = 8.0;
     double gripBrake = 8.0;
-    void setGrip(double mu) { sim.drive.P.brakeDecel = gripBrake = std::min(baseBrake, 0.95 * mu * 9.81); }
+    void setGrip(double mu) { sim.drive.P.brakeDecel = gripBrake = std::min(BRAKE_BOOST * baseBrake, 0.95 * std::max(mu, BRAKE_MIN_MU) * 9.81); }
     // a leaned bike's cornering ABS: only the grip the lean leaves (gripBrake again when upright)
     void capBrakes(double decel) { sim.drive.P.brakeDecel = std::min(gripBrake, decel); }
 

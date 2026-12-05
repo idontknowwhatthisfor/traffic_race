@@ -445,8 +445,8 @@ struct chassis {
     float slipPeak = 0.12f;  // rad: the tyres' peak (more is a slide)
     float awdRear = 0.6f;    // all-wheel drive: share of the drive to the rear
     float brakeFront = 0.65f; // share of the braking on the front axle
-    float rearGrip = 1.06f;  // the rear tyres' sideways grip against the front's: a touch more, so the car
-                             // understeers at the limit (as road cars are set up) and holds steady there
+    float rearGrip = 1.25f;  // the rear tyres' sideways grip against the front's: well more, so the car
+                             // understeers at the limit and the tail stays put (forgiving, if not a racer's set-up)
 };
 inline chassis chassisFor(const std::string &id, bool bike) {
     auto is = [&](const char *p) { return id.rfind(p, 0) == 0; };  // tuned versions share the base's

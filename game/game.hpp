@@ -27,7 +27,8 @@ struct apConfig {
     float deepCost = 0.f;       // s more per oncoming lane between it and our side of the road (off: made two-way worse in sweeps)
     float behindMargin = 8.f;   // m kept to a faster car coming up behind, on top of its closing
     float steerK = 2.f;         // 1/s: sideways speed asked for per metre off the line
-    float bikeLatK = 3.f;       // 1/s: a bike's sideways acceleration asked for per m/s short of that speed
+    float bikeLatK = 1.2f;      // 1/s: a bike's sideways acceleration asked for per m/s short of that speed (more
+                                // weaves: the lean answers quickly, see ROLL_QUICK)
     float gasK = 1.3f;          // throttle only with this many times the room needed (+10 m)
     float hugRange = 0.f;       // m: how far ahead a slower car beside us starts the hug toward the line (0: no hugging, for near misses only)
     float hugGap = 0.7f;        // m of side clearance aimed for when passing it (a near miss is under 1.4 m)
@@ -65,6 +66,7 @@ struct runStats {
     int nearMisses = 0, bestCombo = 0, crashes = 0, checkpoints = 0;
     double wheelieTime = 0.0, maxWheelie = 0.0;  // s with the front up, highest angle (rad)
     int loopOuts = 0;
+    int scrapes = 0;  // glancing side contacts forgiven (see sideSwipe)
 };
 
 struct game {
@@ -191,7 +193,7 @@ struct game {
         lastCountBeep = 4.0;
         st = {};
         pops.clear();
-        combo = 0; comboT = 0.f; crashT = 0.f; shake = 0.f; spin = spinV = 0.f;
+        combo = 0; comboT = 0.f; crashT = 0.f; shake = 0.f; spin = spinV = 0.f; swipeCool = 0.f;
         px = laneX(2); latV = 0.f; apTarget = -1; apChanges = apCuts = apAborts = 0; yaw = 0.f; lean = 0.f;
         roll = rollRate = rollGoal = 0.f;
         leanHold = 1.f;
@@ -213,7 +215,7 @@ struct game {
         loopedOut = false;
         fallen = false;
         clutchLaunch = stallShown = false;
-        mu = tyreGrip(pv->type ? pv->type->id : "", pv->isBike()) * (env ? env->grip : 1.f);
+        mu = GRIP_BOOST * tyreGrip(pv->type ? pv->type->id : "", pv->isBike()) * roadGrip(env ? env->grip : 1.f);
         pv->setGrip(mu);
         pv->setCorneringDrag(0.0);
         overReason.clear();
@@ -237,6 +239,11 @@ struct game {
         timeLeft = mode == gameMode::timeTrial ? 60.f : 0.f;
         nextCheckpoint = CHECKPOINT_M;
     }
+
+    // the tyres grip GRIP_BOOST more than the vehicle's own figure (tyreGrip), and a slippery road
+    // only takes half of what its grip figure says (snow 0.5 -> 0.75, desert 0.85 -> 0.93)
+    static constexpr float GRIP_BOOST = 1.25f;
+    static float roadGrip(float g) { return 0.5f + 0.5f * g; }
 
     float density() const {
         double km = st.distance / 1000.0;
@@ -517,7 +524,8 @@ struct game {
     float ebcPedal = 0.f;     // its engine-brake control: the throttle held open when leaned (see handling)
     float leanUse = 0.f;      // a bike's lean against what its tyres hold (> 1: sliding), smoothed for the HUD
     float brakeSqueeze = 0.f; // 0..1: how far its brake lever is squeezed on (the key ramps it, see update)
-    static constexpr float BRAKE_RAMP = 0.3f;  // s for the brake key to squeeze a bike's brakes fully on
+    static constexpr float BRAKE_RAMP = 0.12f; // s for the brake key to squeeze a bike's brakes fully on
+    static constexpr float ROLL_QUICK = 1.5f;  // how much quicker than its natural rate the rider tips a bike in
     // the grip its aids keep beyond what holds the lean (the rest stands it back up)
     static inline const float ROLL_MARGIN = 1.3f;
     // the sideways pull its axles give together, frame balanced (see handling), accelerating at
@@ -549,6 +557,9 @@ struct game {
         yawRate = 0.f;
     }
     static inline const float RAIL_X = ROAD_HALF + 0.9f - 0.07f;  // the rails' inner face (see the renderer's rails)
+    static constexpr float RAIL_KEEP = 0.85f;   // a hit on the rail keeps at least this share of the speed
+    static constexpr float RAIL_DRAG = 1.5f;    // m/s^2 scraping along it
+    static constexpr float RAIL_BOUNCE = 1.5f;  // m/s: the most a hit glances off it with
 
     // the rails: a bang and a burst of sparks at a hit, a grinding loop and a stream of them while scraping
     void railEffects(float dt, float v) {
@@ -561,8 +572,8 @@ struct game {
             }
             // pressed against it (steering in, or the hit's slide along it)
             if (v > 2.f) scrape = std::max(scrape, std::min(1.f, 0.35f + v / 45.f));
-            // and the steel's friction against the bodywork slows us (about 0.5 g while pressed on it)
-            if (v > 1.f && (ph == phase::play || ph == phase::countdown)) pv->knock(std::max(0.f, 1.f - 5.f * dt / v));
+            // and the steel's friction against the bodywork slows us (about 0.15 g while pressed on it)
+            if (v > 1.f && (ph == phase::play || ph == phase::countdown)) pv->knock(std::max(0.f, 1.f - RAIL_DRAG * dt / v));
         } else {
             scrape = std::max(0.f, scrape - dt * 5.f);  // a short tail as it comes off
         }
@@ -669,7 +680,7 @@ struct game {
         float rollLever = 1.15f * ch.cogH;  // the roll's pendulum length: the centre of mass's height and the bike's inertia
         // how quickly it tips in (a damped spring toward the lean asked for): a quick, short sport
         // bike faster than a long, heavy cruiser
-        float rollW = 6.5f * std::sqrt(2.6f / std::max(wheelbase() + 1.2f, 1.f)), rollZ = 0.85f;
+        float rollW = ROLL_QUICK * 6.5f * std::sqrt(2.6f / std::max(wheelbase() + 1.2f, 1.f)), rollZ = 0.85f;
         // the roll: the lean steering's, or (where the lean doesn't steer) following the cornering as
         // a car's roll does
         // Braking leaned over stands a bike up: the front tyre's contact patch sits off to the side of
@@ -722,7 +733,7 @@ struct game {
         fxR = std::max(fxR, std::min(driveR, mu * nR));
         if (spinF > 0.f) fxF = mu * nF;
         if (spinR > 0.f) fxR = mu * nR;
-        if (live && sp > 0.5f && spinF + spinR > 0.f) pv->knock(std::max(0.f, 1.f - (spinF + spinR) * dt / sp));
+        if (live && sp > 0.5f && spinF + spinR > 0.f) pv->knock(std::max(0.f, 1.f - SPIN_LOSS * (spinF + spinR) * dt / sp));
         if (handbrake) fxR = 0.95f * mu * nR;  // locked: nearly all of the rear's grip goes along the road
         auto sideCap = [&](float n, float fx) { float m = mu * n; return std::sqrt(std::max(m * m - fx * fx, 0.01f * m * m)); };
         float capF = sideCap(nF, fxF), capR = handbrake ? 0.3f * mu * nR : ch.rearGrip * sideCap(nR, fxR);
@@ -746,7 +757,7 @@ struct game {
         // stability control (with traction control): braking single wheels gives a yaw moment that
         // keeps the body turning with its path, so the tail can't run away (not while the handbrake is held)
         bool esc = stabilityControl && live && !handbrake && v > 6.f;
-        const float escMax = 0.35f * mu * g * 0.8f / k2;  // rad/s^2: one wheel braked at ~0.35 g, half a track out
+        const float escMax = ESC_POWER * 0.35f * mu * g * 0.8f / k2;  // rad/s^2: one wheel braked at ~0.35 g (x ESC_POWER), half a track out
         float vt = std::max(sp, 0.5f);
         const float vs = v < 0.f ? -vt : vt;  // signed: a sideways pull turns the path the other way reversing
         float lowS = std::clamp((sp - 1.5f) / 3.f, 0.f, 1.f);  // 0: walking pace, the car follows its wheels
@@ -863,7 +874,7 @@ struct game {
         }
         aLat = aPerp;
         escActive = escUse > 0.05f;
-        if (escUse > 0.f && sp > 1.f) pv->knock(std::max(0.f, 1.f - 0.35f * mu * g * escUse * dt / sp));  // the braked wheel
+        if (escUse > 0.f && sp > 1.f) pv->knock(std::max(0.f, 1.f - 0.35f * mu * g * escUse * dt / sp));  // the braked wheel (costing no more for ESC_POWER)
         // the driven axles' grip used, along and across together (the friction circle)
         if (!handbrake) {
             float lastF = lastFF, lastR = lastFR;
@@ -898,14 +909,17 @@ struct game {
         wallImpact = 0.f;
         wallSide = 0;
         if ((px < -edge && latV < 0.f) || (px > edge && latV > 0.f)) {
-            // into the rail: the speed into it goes, the car is lined up along it (up or down the road)
+            // into the rail: the speed into it goes (but no more than RAIL_KEEP of it), the car is lined
+            // up along it (up or down the road), and a real hit glances off it a little
             wallSide = px > 0.f ? 1 : -1;
             wallImpact = std::fabs(latV);
             float along = std::cos(psi) >= 0.f ? 0.f : (psi > 0.f ? PI : -PI);
-            if (live && v > 1.f) pv->knock(std::fabs(std::cos(psi)));
-            yaw += along - psi;
-            psi = along;
-            latV = 0.f;
+            if (live && v > 1.f) pv->knock(std::max(RAIL_KEEP, std::fabs(std::cos(psi))));
+            float away = wallImpact > 1.f ? std::asin(std::min(std::min(RAIL_BOUNCE, 0.3f * wallImpact) / std::max(sp, 1.f), 0.5f)) : 0.f;
+            float psiNew = along + (std::cos(psi) >= 0.f ? -1.f : 1.f) * wallSide * away;
+            yaw += psiNew - psi;
+            psi = psiNew;
+            latV = v * std::sin(psi);
             yawRate *= 0.5f;
             rollRate = 0.f;  // (a bike: the knock stops its roll where it is)
         }
@@ -1192,12 +1206,14 @@ struct game {
         if (wheelie > WHEELIE_LOOP) loopOut();
     }
 
-    static constexpr float SLIDE_HOLD = 0.45f;  // a bike's tyres sliding hold up a lean this far past their grip (see handling)
+    static constexpr float SLIDE_HOLD = 0.8f;   // a bike's tyres sliding hold up a lean this far past their grip (see handling)
     static constexpr float SLIDE_YAW = 2.f;     // rad/s the rear steps out at, at that limit (less, the less past it)
     static constexpr float BRAKE_STAND_UP = 3.f;   // the stand-up torque per front braking (see handling), x the centre of mass's height
     static constexpr float BRAKE_DAMP = 0.35f;     // s: the steering geometry's damping of it, so it stands up without swinging past
-    static constexpr float BIKE_FALL_LEAN = 1.05f;  // rad (60 degrees): leaned further than this a bike goes down
-    static constexpr float BIKE_FALL_SLIP = 0.52f;  // rad (30 degrees): a bike's rear sliding further than this goes down
+    static constexpr float BIKE_FALL_LEAN = 1.22f;  // rad (70 degrees): leaned further than this a bike goes down
+    static constexpr float BIKE_FALL_SLIP = 0.87f;  // rad (50 degrees): a bike's rear sliding further than this goes down
+    static constexpr float SPIN_LOSS = 0.5f;        // the share of the drive past the grip that wheelspin takes off the speed
+    static constexpr float ESC_POWER = 2.f;         // stability control's yaw moment against its usual one-wheel braking
     bool fallen = false;  // the bike is lying on its side (after a lowside)
     float fallSide = 1.f;
     // the bike's rear slid out past the point of no return: down it goes, sliding on its side
@@ -1245,6 +1261,50 @@ struct game {
         spinV = (latV >= 0.f ? 1.f : -1.f) * 1.5f;
         overReason = "LOOPED OUT";
     }
+    // the player's hitbox against the footprint as drawn, and how deep a contact must go to count
+    static constexpr float HIT_W = 0.85f, HIT_L = 0.92f, HIT_DEPTH = 0.1f;
+    static constexpr float SWIPE_DEPTH = 0.6f;   // m: a side contact shallower than this is only a scrape
+    static constexpr float SWIPE_KEEP = 0.85f;   // the speed a scrape leaves
+    float swipeCool = 0.f;                       // s: a scrape just happened (the next contacts only part us)
+
+    // A glancing contact from the side (lane-changing into a car, or one merging into us) is a scrape,
+    // not a crash: the two are pushed apart, it costs some speed and the combo, and the run goes on.
+    // Head-on and rear-end contacts (the overlap deeper along the road than across it), contacts with
+    // the body turned well across the road, and deep ones are still crashes. Returns true if forgiven
+    bool sideSwipe(trafficCar &t, float rel) {
+        float hx = HIT_W * halfW(), hl = HIT_L * halfL(), h = heading();
+        float ex = hx * std::fabs(std::cos(h)) + hl * std::fabs(std::sin(h));
+        float ez = hx * std::fabs(std::sin(h)) + hl * std::fabs(std::cos(h));
+        float ox = t.model->W / 2 + ex - std::fabs(t.x - px);  // how far they overlap across the road
+        float oz = t.model->L / 2 + ez - std::fabs(rel);       // and along it
+        float across = std::fabs(std::sin(h));                 // 0: lined up with the road, either way
+        if (ox > oz || ox > SWIPE_DEPTH || across > 0.5f) return false;
+        float side = t.x >= px ? 1.f : -1.f;  // where it is
+        float v = static_cast<float>(pv->speed());
+        // parted: we go back out of it (within the rails) and drift away from it
+        px = std::clamp(px - side * (ox + 0.05f), -(RAIL_X - extentX()), RAIL_X - extentX());
+        setLatV(-side * 2.5f, std::fabs(v));
+        // it gives up moving toward us: back to the lane on its own side of the contact
+        if ((laneX(t.toLane) - t.x) * side < 0.f || (laneX(t.lane) - t.x) * side < 0.f) {
+            int back = laneOf(t.x + side * 0.9f);
+            if (traffic.dirOf(back) == t.dir) t.lane = back;
+            t.toLane = t.lane;
+            t.blink = 0.f;
+        }
+        t.x += side * 0.1f;
+        if (swipeCool <= 0.f) {
+            st.scrapes++;
+            pv->knock(SWIPE_KEEP);
+            combo = 0;
+            comboT = 0.f;
+            shake = std::max(shake, 0.4f);
+            if (fx) fx->play(fx->railHitB, 75.f, 1.1f);
+            say("SCRAPE!", rgb(255, 160, 60), side * 140.f);
+        }
+        swipeCool = 0.5f;
+        return true;
+    }
+
     void crash(trafficCar &t) {
         st.crashes++;
         char buf[200];
@@ -1277,6 +1337,7 @@ struct game {
         pops.erase(std::remove_if(pops.begin(), pops.end(), [](const popup &p) { return p.t > 1.6f; }), pops.end());
         shake = std::max(0.f, shake - dt * 1.5f);
         hornCool = std::max(0.f, hornCool - dt);
+        swipeCool = std::max(0.f, swipeCool - dt);
 
         float v = static_cast<float>(pv->speed());
         if (ph == phase::countdown) {
@@ -1390,11 +1451,13 @@ struct game {
             double rel = t.z - pz;
             if (!t.wrecked && ph == phase::play) {
                 // the footprints as they are turned (ours by our heading, a wreck's by its spin)
-                box mine{px, 0.f, heading(), halfL(), halfW()};
+                // (ours a little inside the body as drawn: the mirrors and bodywork corners don't count)
+                box mine{px, 0.f, heading(), HIT_L * halfL(), HIT_W * halfW()};
                 box its{t.x, static_cast<float>(rel), (t.dir > 0 ? 0.f : PI) + t.spin, t.model->L / 2, t.model->W / 2};
                 // side clearance for near misses: across the road, from our turned footprint
                 float gapX = std::fabs(t.x - px) - (t.model->W / 2 + extentX());
-                if (overlap(mine, its) > 0.03f) {
+                if (overlap(mine, its) > HIT_DEPTH) {
+                    if (sideSwipe(t, static_cast<float>(rel))) continue;
                     crash(t);
                     if (ph != phase::play) break;
                     continue;
