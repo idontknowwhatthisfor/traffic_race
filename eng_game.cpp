@@ -51,6 +51,7 @@ struct gameOptions {
     bool floorIt = false;       // scripted: flat out, straight ahead (to see a crash)
     int camera = 0;             // 0 chase, 1 far, 2 bumper, 3 side (C in the game)
     bool noWheelieControl = false;  // start with the bike's wheelie control off (V in the game)
+    bool noTraffic = false;     // Free Ride on an empty road (the menu's TRAFFIC row)
     apConfig ap;                // the autopilot's tunables (--ap name=value,...)
 };
 
@@ -100,6 +101,7 @@ static gameOptions parseOptions(int argc, char **argv) {
         } else if (a == "--list") o.list = true;
         else if (a == "--floor-it") o.floorIt = true;
         else if (a == "--no-wheelie-control") o.noWheelieControl = true;
+        else if (a == "--no-traffic") o.noTraffic = true;
         else if (a == "--ap") {
             std::string s = next();
             for (std::size_t p = 0; p < s.size();) {
@@ -150,6 +152,7 @@ static int headlessTest(const gameOptions &o) {
     if (!g.pv->load(*t, o.engsim, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
     g.pmodel = playerModelFor(base->id, t->bike);
     g.wheelieAssist = !o.noWheelieControl;
+    g.noTraffic = o.noTraffic;
     g.begin(o.seed ? o.seed : 12345);
     double loadS = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("%s (%s, %s model, %s): ready at %.0f km/h in gear %d, %.0f rpm, after %.2f s of set-up\n", t->name, modeName(o.mode),
@@ -341,7 +344,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "%s\nusage: eng_game [--engsim DIR] [--vehicle ID] [--tuned] [--mode endless|twoway|timetrial|free]\n"
                              "                [--world suburb|desert|snow|night] [--mute] [--autopilot] [--size WxH]\n"
                              "                [--screenshot out.png [--at seconds]] [--test seconds [--seed n]] [--list]\n"
-                             "                [--floor-it] [--no-wheelie-control] [--camera chase|far|bumper|side] [--ap name=value,...]\n", ex.what());
+                             "                [--floor-it] [--no-wheelie-control] [--no-traffic] [--camera chase|far|bumper|side] [--ap name=value,...]\n", ex.what());
         return 1;
     }
     if (opt.list) {
@@ -390,8 +393,9 @@ int main(int argc, char **argv) {
 
     enum class screen { menu, loading, run, paused };
     screen scr = opt.startNow ? screen::loading : screen::menu;
-    int menuRow = 4;
-    const int ROWS = 5;  // mode, vehicle, version, world, start
+    const int ROWS = 6;  // mode, vehicle, version, world, traffic, start
+    int menuRow = ROWS - 1;
+    bool traffic = !opt.noTraffic;  // Free Ride only: off rides an empty road
     game g;
     g.ap = opt.ap;
     g.wheelieAssist = !opt.noWheelieControl;
@@ -455,6 +459,7 @@ int main(int argc, char **argv) {
                     if (menuRow == 1) { vIdx = (vIdx + static_cast<int>(list.size()) + d) % static_cast<int>(list.size()); if (!findVariant(*list[vIdx], "tuned")) tuned = false; }
                     if (menuRow == 2 && findVariant(*list[vIdx], "tuned")) tuned = !tuned;
                     if (menuRow == 3) { envIdx = (envIdx + 4 + d) % 4; ren.setEnvironment(environments()[envIdx]); }
+                    if (menuRow == 4 && mode == gameMode::freeRide) traffic = !traffic;
                 }
                 if (k->code == K::T && findVariant(*list[vIdx], "tuned")) tuned = !tuned;
                 if (k->code == K::Enter || k->code == K::Space) scr = screen::loading;
@@ -543,6 +548,7 @@ int main(int argc, char **argv) {
             g.fx = &fx;
             g.pmodel = playerModelFor(list[vIdx]->id, t->bike);
             g.manualSteer = snd.manualSteer;
+            g.noTraffic = !traffic;
             g.tractionControl = snd.tractionControl;
             ren.setEnvironment(*g.env);
             g.begin(opt.seed ? opt.seed : static_cast<std::uint32_t>(std::time(nullptr)));
@@ -608,9 +614,10 @@ int main(int argc, char **argv) {
                                       std::string("VEHICLE   < ") + t->name + " >  (" + (t->bike ? "bike" : "car") + ")",
                                       std::string("VERSION   < ") + (findVariant(*list[vIdx], "tuned") ? (tuned ? "Tuned" : "Stock") : "Stock only") + " >",
                                       std::string("WORLD     < ") + environments()[envIdx].name + " >",
+                                      mode == gameMode::freeRide ? std::string("TRAFFIC   < ") + (traffic ? "On" : "Off") + " >" : std::string("TRAFFIC   On  (Free Ride can turn it off)"),
                                       "START"};
-            float y0 = hud.size.y - 270.f;
-            hud.rect(cx - 360.f, y0 - 12.f, 720.f, 240.f, sf::Color(0, 0, 0, 150));
+            float y0 = hud.size.y - 306.f;
+            hud.rect(cx - 360.f, y0 - 12.f, 720.f, 276.f, sf::Color(0, 0, 0, 150));
             for (int r = 0; r < ROWS; r++) {
                 bool sel = r == menuRow;
                 if (sel) hud.rect(cx - 350.f, y0 + r * 36.f - 3.f, 700.f, 33.f, sf::Color(255, 210, 60, 50));
@@ -618,7 +625,7 @@ int main(int argc, char **argv) {
             }
             std::string summary = t->summary;
             if (summary.size() > 88) summary = summary.substr(0, 85) + "...";
-            hud.text(summary, cx, y0 + 5 * 36.f + 6.f, 13, sf::Color(190, 200, 215), 0.5f, 1.f);
+            hud.text(summary, cx, y0 + ROWS * 36.f + 6.f, 13, sf::Color(190, 200, 215), 0.5f, 1.f);
             double best = hs.get(highScores::key(mode, t->id));
             if (best > 0 && mode != gameMode::freeRide) hud.text("BEST  " + std::to_string(static_cast<long long>(best)), cx + 330.f, y0, 18, sf::Color(120, 220, 255), 1.f);
             hud.text("Up/Down choose   Left/Right change   T tuned   Enter start   Esc quit", cx, hud.size.y - 30.f, 14, sf::Color(200, 200, 210), 0.5f, 1.f);

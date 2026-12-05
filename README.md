@@ -66,7 +66,7 @@ Modelled on Traffic Racer's rules:
 Speeds and distances for scoring are measured along the road: driving back down it (or across it)
 scores nothing, the distance is the furthest you have got, and near misses count cars passing you
 the way you are going.
-- **Free Ride**: no score, no game over: a crash costs you most of your speed.
+- **Free Ride**: no score, no game over: a crash costs you most of your speed. The menu's TRAFFIC row (or `--no-traffic`) turns the traffic off for an empty road.
 
 The traffic gets denser the further you go. Best scores per mode and vehicle are kept in
 `highscores.txt`. The slow Yamaha MX King 150 gets traffic and thresholds scaled to 62 % so it stays

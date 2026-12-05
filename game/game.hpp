@@ -94,6 +94,7 @@ struct game {
     // the lean the rider is asking for
     float roll = 0.f, rollRate = 0.f, rollGoal = 0.f;
     bool manualSteer = false; // steering setting (pause screen): full lock at any speed, no grip matching
+    bool noTraffic = false;   // the menu's Free Ride setting: an empty road
     bool handbrake = false;   // held this frame (and the run is live)
     bool drifting = false;    // the body points well off its path (the tail out)
     chassis ch;               // the vehicle's axles (chassisFor)
@@ -233,8 +234,10 @@ struct game {
         traffic.cat = cat;
         traffic.reset(mode == gameMode::twoWay, speedScale, seed);
         // traffic already on the road ahead
-        for (double z = pz + 70.0; z < pz + 520.0; z += 26.0)
-            for (int k = 0; k < 2; k++) traffic.spawn(std::uniform_int_distribution<int>(0, LANES - 1)(traffic.rng), z + traffic.uni(-6.f, 6.f), static_cast<float>(pv->speed()));
+        if (!emptyRoad()) {
+            for (double z = pz + 70.0; z < pz + 520.0; z += 26.0)
+                for (int k = 0; k < 2; k++) traffic.spawn(std::uniform_int_distribution<int>(0, LANES - 1)(traffic.rng), z + traffic.uni(-6.f, 6.f), static_cast<float>(pv->speed()));
+        }
         for (trafficCar &c : traffic.cars) c.relPrev = c.z - pz;
         timeLeft = mode == gameMode::timeTrial ? 60.f : 0.f;
         nextCheckpoint = CHECKPOINT_M;
@@ -245,7 +248,10 @@ struct game {
     static constexpr float GRIP_BOOST = 1.25f;
     static float roadGrip(float g) { return 0.5f + 0.5f * g; }
 
+    bool emptyRoad() const { return mode == gameMode::freeRide && noTraffic; }
+
     float density() const {
+        if (emptyRoad()) return 0.f;
         double km = st.distance / 1000.0;
         float base = mode == gameMode::twoWay ? 16.f : 18.f;
         if (mode == gameMode::freeRide) base = 14.f;
