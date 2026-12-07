@@ -241,8 +241,8 @@ struct hudKit {
         if (outline.a) { r.setOutlineColor(outline); r.setOutlineThickness(2.f); }
         win->draw(r);
     }
-    // a speedometer: dial, rpm arc, needle, speed, gear
-    void gauge(float cx, float cy, float R, double kmh, double maxKmh, double rpm, double rpmMax, const std::string &gear, const std::string &tag) {
+    // a speedometer: dial, needle, speed, gear
+    void gauge(float cx, float cy, float R, double kmh, double maxKmh, const std::string &gear, const std::string &tag) {
         sf::CircleShape bg(R, 60);
         bg.setOrigin({R, R});
         bg.setPosition({cx, cy});
@@ -251,17 +251,6 @@ struct hudKit {
         bg.setOutlineThickness(3.f);
         win->draw(bg);
         const float a0 = 135.f * PI / 180.f, a1 = 405.f * PI / 180.f;
-        // the rpm arc: grey track, coloured fill, red past 90 %
-        sf::VertexArray arc(sf::PrimitiveType::TriangleStrip);
-        float f = static_cast<float>(std::clamp(rpm / rpmMax, 0.0, 1.0));
-        int n = 64;
-        for (int k = 0; k <= n; k++) {
-            float u = static_cast<float>(k) / n, a = a0 + (a1 - a0) * u;
-            sf::Color c = u <= f ? (u > 0.9f ? sf::Color(255, 60, 50) : sf::Color(80, 200, 255)) : sf::Color(255, 255, 255, 35);
-            arc.append({{cx + (R - 6.f) * std::cos(a), cy + (R - 6.f) * std::sin(a)}, c});
-            arc.append({{cx + (R - 16.f) * std::cos(a), cy + (R - 16.f) * std::sin(a)}, c});
-        }
-        win->draw(arc);
         // speed ticks every 20 km/h (labels every 40, or 80 on the fastest)
         int stepLbl = maxKmh > 330 ? 80 : 40;
         for (int s = 0; s <= maxKmh + 0.5; s += 20) {
@@ -698,8 +687,23 @@ int main(int argc, char **argv) {
             if (p.sim.drive.P.wheelieAccel > 0.0 && !p.sim.drive.wheelieControl) tag += "  WC OFF";
             if (!p.sim.drive.boxWorksClutch() && p.sim.drive.clutchPedal) tag += "  CLUTCH";
             if (p.sim.stalled) tag += "  STALL";
-            hud.gauge(W - 150.f, H - 160.f, 128.f, p.kmh(), dialMax(p), p.rpm(), p.rpmMax, gearLabel(p), tag);
-            hud.text(std::to_string(static_cast<int>(p.rpm())) + " rpm", W - 150.f, H - 160.f + 34.f, 13, sf::Color(200, 200, 210), 0.5f, 1.f);
+            hud.gauge(W - 150.f, H - 160.f, 128.f, p.kmh(), dialMax(p), gearLabel(p), tag);
+            // the rev counter above the dial (drive's): segments lit up to the rpm, the red zone from the rev limit
+            {
+                const double scale = p.sim.P.rpmScale, limit = p.sim.P.revLimit, rpm = p.rpm();
+                const float bw = 256.f, bx = W - 150.f - bw / 2, by = H - 160.f - 128.f - 32.f;
+                hud.rect(bx - 8.f, by - 7.f, bw + 16.f, 28.f, sf::Color(10, 12, 18, 190));
+                const int SEG = 40;
+                const float segW = bw / SEG;
+                for (int k = 0; k < SEG; k++) {
+                    double r0 = scale * k / SEG;
+                    sf::Color c = r0 >= limit - 500.0 ? sf::Color(255, 60, 50) : sf::Color(235, 235, 230);
+                    if (!(rpm > r0)) c.a = 46;
+                    hud.rect(bx + k * segW + 1.f, by, segW - 2.f, 14.f, c);
+                }
+            }
+            hud.text(std::to_string(static_cast<int>(p.rpm())) + " rpm", W - 150.f, H - 160.f + 34.f, 13,
+                     p.rpm() > p.sim.P.revLimit - 300.0 ? sf::Color(255, 60, 50) : sf::Color(200, 200, 210), 0.5f, 1.f);
             // the controls as the simulation sees them, like the simulator's bars: the throttle it is
             // actually at, the brakes, and the clutch as pedal / lever travel (1 - engagement), which
             // also shows the automatic, the DCT and the bikes' auto clutch at work

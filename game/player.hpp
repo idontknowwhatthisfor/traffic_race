@@ -16,7 +16,6 @@ struct playerVehicle {
     double pedal = 0.0;
     bool brake = false;
     float lastSample = 0.f;
-    float rpmMax = 8000.f;
     double soundSq = 0.0, soundPeak = 0.0;  // what the run's sound measured (the --test report)
     long long soundCount = 0;
 
@@ -41,7 +40,6 @@ struct playerVehicle {
         if (t.exhaust) layout = t.exhaust(eng);
         snd = std::make_unique<engineSound>(1.0 / PHYS_DT, sim, t.exhaust ? &layout : nullptr);
         snd->setScene(eng, t.exhaust ? &layout : nullptr);
-        rpmMax = static_cast<float>(sim.P.rpmScale);
         baseBrake = sim.drive.P.brakeDecel;
         return true;
     }
