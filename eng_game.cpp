@@ -301,7 +301,8 @@ static double dialMax(const playerVehicle &p) {
 
 static sf::Color sfc(col c, int a = 255) { return sf::Color(c.r, c.g, c.b, static_cast<std::uint8_t>(a)); }
 
-static void drawSky(sf::RenderWindow &w, const environment &e, sf::Vector2f size) {
+// the stars are fixed directions on the sky, projected through the camera so they stay put in the world
+static void drawSky(sf::RenderWindow &w, const environment &e, sf::Vector2f size, vec3 eye, vec3 target, vec3 up, float fovDeg) {
     sf::VertexArray sky(sf::PrimitiveType::TriangleStrip, 6);
     float hy = size.y * 0.55f;
     sky[0] = {{0, 0}, sfc(e.skyTop)};
@@ -312,10 +313,17 @@ static void drawSky(sf::RenderWindow &w, const environment &e, sf::Vector2f size
     sky[5] = {{size.x, size.y}, sfc(e.skyHorizon)};
     w.draw(sky);
     if (e.night) {  // stars
+        vec3 f = normalize(target - eye), r = normalize(cross(f, up)), u = cross(r, f);
+        float t = std::tan(fovDeg * PI / 360.f), aspect = size.x / size.y;
         for (int k = 0; k < 140; k++) {
-            float x = hashf(k, 91) * size.x, y = hashf(k, 92) * hy * 0.9f;
+            float az = hashf(k, 91) * 2.f * PI, el = std::asin(0.03f + 0.97f * hashf(k, 92));
+            vec3 d = v3(std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az));
+            float cz = dot(f, d);
+            if (cz < 0.05f) continue;
+            float sx = (1.f - dot(r, d) / (cz * t * aspect)) * 0.5f * size.x;  // the view is mirrored
+            float sy = (1.f - dot(u, d) / (cz * t)) * 0.5f * size.y;
             sf::RectangleShape s({1.5f, 1.5f});
-            s.setPosition({x, y});
+            s.setPosition({sx, sy});
             s.setFillColor(sf::Color(255, 255, 255, static_cast<std::uint8_t>(80 + 150 * hashf(k, 93))));
             w.draw(s);
         }
@@ -570,9 +578,11 @@ int main(int argc, char **argv) {
 
         // ---- draw
         window.clear(sfc(environments()[envIdx].skyHorizon));
-        window.pushGLStates();
-        drawSky(window, *ren.env, hud.size);
-        window.popGLStates();
+        auto sky = [&](vec3 eye, vec3 target, vec3 up, float fov) {
+            window.pushGLStates();
+            drawSky(window, *ren.env, hud.size, eye, target, up, fov);
+            window.popGLStates();
+        };
         ren.time = menuT;
         float aspect = hud.size.x / hud.size.y;
         mat4 mirror = scaleM(v3(-1.f, 1.f, 1.f));  // +x on the right of the screen
@@ -585,6 +595,7 @@ int main(int argc, char **argv) {
             vec3 eye{std::sin(a) * dist + laneX(2), 1.7f + m.H * 0.5f, std::cos(a) * dist};
             mat4 proj = mirror * perspective(50.f * PI / 180.f, aspect, 0.3f, 900.f);
             mat4 view = lookAt(eye, v3(laneX(2), m.H * 0.45f - 0.9f, 0.f), v3(0, 1, 0));
+            sky(eye, v3(laneX(2), m.H * 0.45f - 0.9f, 0.f), v3(0, 1, 0), 50.f);
             ren.begin3D(proj, view, static_cast<int>(ws.x), static_cast<int>(ws.y));
             ren.drawHorizon(eye);
             ren.buildRoad(menuT * 0.0, mode == gameMode::twoWay);
@@ -633,6 +644,7 @@ int main(int argc, char **argv) {
         cam.follow(g, dt);
         mat4 proj = mirror * perspective(cam.fov * PI / 180.f, aspect, 0.3f, 900.f);
         mat4 view = lookAt(cam.eye, cam.target, cam.up);
+        sky(cam.eye, cam.target, cam.up, cam.fov);
         ren.drawGame(g, proj, view, cam.eye, static_cast<int>(ws.x), static_cast<int>(ws.y), cam.mode == 3);
 
         window.pushGLStates();
