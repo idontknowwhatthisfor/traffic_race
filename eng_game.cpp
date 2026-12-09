@@ -723,8 +723,8 @@ int main(int argc, char **argv) {
             if (g.mode != gameMode::freeRide) hud.text("BEST " + std::to_string(static_cast<long long>(best)), 26, 78, 13, sf::Color(120, 220, 255), 0.f, 1.f);
             if (g.mode == gameMode::timeTrial) {
                 sf::Color c = g.timeLeft < 10.f && std::fmod(menuT, 0.5f) < 0.25f ? sf::Color(255, 80, 60) : sf::Color::White;
-                hud.text(std::to_string(static_cast<int>(std::ceil(g.timeLeft))), W / 2, 14, 52, c, 0.5f, 3.f);
-                hud.text("TIME", W / 2, 72, 14, sf::Color(220, 220, 230), 0.5f, 1.f);
+                hud.text(std::to_string(static_cast<int>(std::ceil(g.timeLeft))), W / 2, 64, 52, c, 0.5f, 3.f);
+                hud.text("TIME", W / 2, 122, 14, sf::Color(220, 220, 230), 0.5f, 1.f);
             }
             // bonuses
             float by = 120.f;
@@ -749,22 +749,35 @@ int main(int argc, char **argv) {
             if (!p.sim.drive.boxWorksClutch() && p.sim.drive.clutchPedal) tag += "  CLUTCH";
             if (p.sim.stalled) tag += "  STALL";
             hud.gauge(W - 150.f, H - 160.f, 128.f, p.kmh(), dialMax(p), gearLabel(p), tag);
-            // the rev counter above the dial (drive's): segments lit up to the rpm, the red zone from the rev limit
+            // the rev counter, top middle: 0 to the rev limit, segments lit up to the rpm, the red zone the
+            // segments from 500 rpm under the limit. The lit segments blink red once the red zone lights
+            // up, and blue from peak power until then
             {
-                const double scale = p.sim.P.rpmScale, limit = p.sim.P.revLimit, rpm = p.rpm();
-                const float bw = 256.f, bx = W - 150.f - bw / 2, by = H - 160.f - 128.f - 32.f;
-                hud.rect(bx - 8.f, by - 7.f, bw + 16.f, 28.f, sf::Color(10, 12, 18, 190));
-                const int SEG = 40;
+                const int SEG = 50;
+                const double limit = p.sim.P.revLimit, rpm = p.rpm(), peak = p.peakPowerRpm();
+                const int redSeg = static_cast<int>(std::ceil((limit - 500.0) / limit * SEG));  // the first red segment
+                const double redFrom = limit * redSeg / SEG;
+                const float bw = 420.f, bx = W / 2 - bw / 2, by = 18.f;
+                const bool blinkOn = std::fmod(ren.time, 0.16f) < 0.08f;
+                const bool redBlink = rpm > redFrom;
+                const bool blueBlink = !redBlink && peak > 0.0 && rpm >= peak;
+                sf::Color frame = sf::Color(10, 12, 18, 190);
+                if (blinkOn && redBlink) frame = sf::Color(120, 20, 15, 220);
+                else if (blinkOn && blueBlink) frame = sf::Color(15, 50, 120, 220);
+                hud.rect(bx - 8.f, by - 7.f, bw + 16.f, 30.f, frame);
                 const float segW = bw / SEG;
                 for (int k = 0; k < SEG; k++) {
-                    double r0 = scale * k / SEG;
-                    sf::Color c = r0 >= limit - 500.0 ? sf::Color(255, 60, 50) : sf::Color(235, 235, 230);
-                    if (!(rpm > r0)) c.a = 46;
-                    hud.rect(bx + k * segW + 1.f, by, segW - 2.f, 14.f, c);
+                    double r0 = limit * k / SEG;
+                    sf::Color c = k >= redSeg ? sf::Color(255, 60, 50) : sf::Color(235, 235, 230);
+                    bool lit = rpm > r0;
+                    if (lit && blinkOn && redBlink) c = sf::Color(255, 40, 30);
+                    else if (lit && blinkOn && blueBlink) c = sf::Color(60, 150, 255);
+                    if (!lit) c.a = 46;
+                    hud.rect(bx + k * segW + 1.f, by, segW - 2.f, 16.f, c);
                 }
+                sf::Color txt = redBlink ? sf::Color(255, 60, 50) : blueBlink ? sf::Color(90, 170, 255) : sf::Color(200, 200, 210);
+                hud.text(std::to_string(static_cast<int>(rpm)) + " rpm", W / 2, by + 26.f, 13, txt, 0.5f, 1.f);
             }
-            hud.text(std::to_string(static_cast<int>(p.rpm())) + " rpm", W - 150.f, H - 160.f + 34.f, 13,
-                     p.rpm() > p.sim.P.revLimit - 300.0 ? sf::Color(255, 60, 50) : sf::Color(200, 200, 210), 0.5f, 1.f);
             // the controls as the simulation sees them, like the simulator's bars: the throttle it is
             // actually at, the brakes, and the clutch as pedal / lever travel (1 - engagement), which
             // also shows the automatic, the DCT and the bikes' auto clutch at work

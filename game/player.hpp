@@ -18,6 +18,7 @@ struct playerVehicle {
     float lastSample = 0.f;
     double soundSq = 0.0, soundPeak = 0.0;  // what the run's sound measured (the --test report)
     long long soundCount = 0;
+    std::unique_ptr<dynoSweep> dyno;  // full-throttle sweep on a worker thread, for the peak-power rpm
 
     // loads the engine's mesh (the firing order and cylinder geometry come from it) and sets the
     // simulation up exactly as the simulator does
@@ -41,6 +42,8 @@ struct playerVehicle {
         snd = std::make_unique<engineSound>(1.0 / PHYS_DT, sim, t.exhaust ? &layout : nullptr);
         snd->setScene(eng, t.exhaust ? &layout : nullptr);
         baseBrake = sim.drive.P.brakeDecel;
+        dyno = std::make_unique<dynoSweep>();
+        dyno->start(sim);
         return true;
     }
 
@@ -101,6 +104,14 @@ struct playerVehicle {
     double speed() const { return sim.drive.v; }          // m/s
     double kmh() const { return sim.drive.v * 3.6; }
     double rpm() const { return sim.rpm(); }
+    // the rpm of peak power, once the dyno sweep has finished (0 until then)
+    double peakPowerRpm() const {
+        if (!dyno || dyno->done.load(std::memory_order_acquire) < static_cast<int>(dyno->rpm.size())) return 0.0;
+        std::size_t best = 0;
+        for (std::size_t k = 1; k < dyno->kw.size(); k++)
+            if (dyno->kw[k] > dyno->kw[best]) best = k;
+        return dyno->rpm.empty() ? 0.0 : dyno->rpm[best];
+    }
     int gear() const { return sim.drive.gear; }
     bool isBike() const { return type && type->bike; }
 
