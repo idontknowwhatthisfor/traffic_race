@@ -407,7 +407,7 @@ struct worldRenderer {
         };
         auto drawCar = [&](const trafficCar &t) {
             float zr = static_cast<float>(t.z - g.pz);
-            if (zr < -behind - 10.f || zr > 620.f) return;
+            if (zr < -behind - 10.f || zr > TRAFFIC_DRAW_DIST) return;
             int ind = 0;
             if (t.blink > 0.f || t.toLane != t.lane || std::fabs(t.x - laneX(t.lane)) > 0.2f) {
                 int to = t.toLane != t.lane ? t.toLane : t.lane;

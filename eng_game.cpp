@@ -299,6 +299,49 @@ static double dialMax(const playerVehicle &p) {
     return std::max(120.0, std::ceil(top / 40.0) * 40.0);
 }
 
+// the minimap: the four lanes from a little behind the player out to where traffic stops being
+// drawn, seen from above (+x on the right, as on screen). Oncoming traffic red, ours grey, wrecks dark
+// time: the renderer's clock, so a car indicating blinks red in step with its indicator lights
+static void drawMinimap(hudKit &hud, const game &g, float time, float x0, float y0, float h) {
+    const float BACK = 30.f, AHEAD = TRAFFIC_DRAW_DIST;
+    const float laneW = 20.f, pxPerM = laneW / LANE_W, w = laneW * LANES;
+    const float mPerPx = (AHEAD + BACK) / h;
+    auto sy = [&](float zr) { return y0 + (AHEAD - zr) / mPerPx; };
+    auto sx = [&](float x) { return x0 + (x + ROAD_HALF) * pxPerM; };
+    hud.rect(x0 - 6.f, y0 - 6.f, w + 12.f, h + 12.f, sf::Color(10, 12, 18, 170));
+    // lanes: the oncoming side of a two-way road tinted, dashed lines between the lanes
+    for (int l = 0; l < LANES; l++)
+        hud.rect(x0 + l * laneW, y0, laneW, h, g.traffic.dirOf(l) < 0 ? sf::Color(90, 40, 40, 120) : sf::Color(60, 64, 72, 140));
+    for (int l = 1; l < LANES; l++) {
+        bool solid = g.traffic.dirOf(l - 1) != g.traffic.dirOf(l);
+        for (float y = 0.f; y < h; y += 8.f)
+            if (solid || static_cast<int>(y / 8.f) % 2 == 0) hud.rect(x0 + l * laneW - 0.5f, y0 + y, 1.f, solid ? 8.f : 4.f, solid ? sf::Color(240, 200, 60, 180) : sf::Color(220, 220, 220, 110));
+    }
+    // a tick and label every 100 m
+    for (int m = 100; m <= static_cast<int>(AHEAD); m += 100) {
+        float y = sy(static_cast<float>(m));
+        hud.rect(x0 - 6.f, y, 4.f, 1.f, sf::Color(200, 200, 210, 160));
+        hud.text(std::to_string(m), x0 - 9.f, y - 7.f, 10, sf::Color(170, 175, 185), 1.f, 1.f);
+    }
+    auto mark = [&](float x, float zr, float L, float W, sf::Color c) {
+        float hl = std::max(L / mPerPx, 4.f), hw = std::max(W * pxPerM, 5.f);
+        float top = std::max(sy(zr + L / 2), y0), bot = std::min(top + hl, y0 + h);
+        if (bot <= y0 || top >= y0 + h) return;
+        hud.rect(sx(x) - hw / 2, top, hw, bot - top, c);
+    };
+    if (!g.emptyRoad())
+        for (const trafficCar &t : g.traffic.cars) {
+            float zr = static_cast<float>(t.z - g.pz);
+            if (zr < -BACK - t.model->L || zr > AHEAD) continue;
+            sf::Color c = t.wrecked ? sf::Color(90, 90, 95) : t.dir < 0 ? sf::Color(255, 90, 70) : sf::Color(225, 228, 235);
+            // indicating or moving over: blinks red (oncoming cars blink to white, as they are red already)
+            bool indicating = !t.wrecked && (t.blink > 0.f || t.toLane != t.lane);
+            if (indicating && std::fmod(time, 0.7f) < 0.35f) c = t.dir < 0 ? sf::Color(255, 255, 255) : sf::Color(255, 40, 30);
+            mark(t.x, zr, t.model->L, t.model->W, c);
+        }
+    mark(g.px, 0.f, g.pmodel.L, g.pmodel.W, sf::Color(255, 210, 60));
+}
+
 static sf::Color sfc(col c, int a = 255) { return sf::Color(c.r, c.g, c.b, static_cast<std::uint8_t>(a)); }
 
 // the stars are fixed directions on the sky, projected through the camera so they stay put in the world
@@ -692,6 +735,12 @@ int main(int argc, char **argv) {
             for (const popup &p : g.pops) {
                 float a = std::clamp(1.6f - p.t, 0.f, 1.f);
                 hud.text(p.text, W / 2 + p.x, H * 0.33f - p.t * 50.f, 26, sfc(p.c, static_cast<int>(255 * a)), 0.5f, 2.f);
+            }
+            // the minimap, on the left between the bonuses (under the score) and the pedal bars
+            {
+                const float top = 200.f, bottom = H - 150.f;
+                float mh = std::min(420.f, bottom - top);
+                if (mh > 80.f) drawMinimap(hud, g, ren.time, 46.f, top, mh);
             }
             // gauge
             const playerVehicle &p = *g.pv;

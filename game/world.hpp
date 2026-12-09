@@ -44,6 +44,7 @@ const float LANE_W = 3.6f;
 const int LANES = 4;
 const float ROAD_HALF = LANE_W * LANES / 2;  // 7.2 m
 inline float laneX(int lane) { return -ROAD_HALF + LANE_W * (lane + 0.5f); }
+const float TRAFFIC_DRAW_DIST = 620.f;  // m: traffic further ahead than this is not drawn (the HUD's minimap reaches as far)
 
 // ---- scenery props, built once per environment --------------------------------------------------
 struct prop {
