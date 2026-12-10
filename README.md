@@ -57,7 +57,7 @@ Modelled on Traffic Racer's rules:
   x1.5 (HIGH SPEED) and passing a car closely is a **near miss** (+100, or +200 for a **close call**
   under 0.6 m), chained into unlimited combos within 3 s. One crash ends the run, but a glancing
   contact from the side (changing lanes into a car, or one merging into you) is only a **scrape**: you
-  are pushed apart and lose 15% of your speed and the combo. Head-on and rear-end hits are crashes.
+  bump apart (see Collisions) and lose the combo. Head-on and rear-end hits are crashes.
 - **Two-Way**: two lanes each way. Driving against the traffic in your lane doubles the rate (OPPOSITE
   LANE x2): an oncoming lane going up the road, or one of your own lanes going back down it. Near
   misses with oncoming traffic are worth +100 more.
@@ -66,7 +66,7 @@ Modelled on Traffic Racer's rules:
 Speeds and distances for scoring are measured along the road: driving back down it (or across it)
 scores nothing, the distance is the furthest you have got, and near misses count cars passing you
 the way you are going.
-- **Free Ride**: no score, no game over: a crash costs you most of your speed. The menu's TRAFFIC row (or `--no-traffic`) turns the traffic off for an empty road.
+- **Free Ride**: no score, no game over: a crash throws you as the impact does (see Collisions) and you drive on. The menu's TRAFFIC row (or `--no-traffic`) turns the traffic off for an empty road.
 
 The traffic gets denser the further you go. Best scores per mode and vehicle are kept in
 `highscores.txt`. The slow Yamaha MX King 150 gets traffic and thresholds scaled to 62 % so it stays
@@ -138,6 +138,21 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   a burst of sparks. Pressing on along it grinds (a scraping sound, a stream of sparks, about 0.15 g
   of drag). The traffic around you follows
   the way you are going: going back down the road, it is kept and spawned ahead of you there.
+- **Collisions** (`game/rigid.hpp`): vehicles are rigid boxes on the road, each with its mass (the
+  simulator's for yours, rider included; about 1.2 t for a hatchback up to 18 t for a semi, in
+  `trafficMass` in `game/world.hpp`) and its turning inertia. A contact is one impulse at the point
+  where they touch: restitution 0.15 (crumpling bodywork gives back little of the bounce), and the
+  panels' friction (0.5) against their sliding past each other. So a rear-end costs you the closing
+  speed in proportion to the other's mass (a truck barely moves and you bounce off it, a car is
+  shoved ahead), and an off-centre hit turns both: a hit car spins away, and your car's turn goes into
+  its yaw rate, so the tyres then fight the slide (or don't, past their grip, and you spin out). The rules
+  stay as they were: what counts as a scrape or a crash is decided on the contact as it comes, and
+  a shallow one closing slower than 1.5 m/s is just a nudge. A car you crash into is **wrecked**: it
+  slides to a stop as a free body, its wheels rolling along its nose with the brakes on (0.6 g), its
+  sideways slide scrubbed off at 0.8 g, spinning down, kept in by the rails. Wrecks are solid: you
+  bump into them without it counting as another crash, and a wreck that hits a car harder than 4 m/s
+  wrecks that one too (a pile-up). After a run ends, your sliding car does the same. A car you
+  only scrape is driven on: its driver keeps it straight, so it only takes the push and catches it.
 - **Grip**: mu comes from the vehicle (`tyreGrip` in `game/models.hpp`: 1.0 for the cruiser and
   underbone up to 2.6 for the F1 car's downforce), made 25% more, times the world's grip, of which a
   slippery road only takes half (Suburb 1.0, Night 0.96, Desert 0.93, Snow 0.75). The world's grip also caps the brakes (which are 30% stronger than the simulator's), though never
@@ -204,13 +219,17 @@ Worlds: Suburb, Desert, Snow and City Night (lit windows, street lamps, headligh
 ## Testing
 
 ```bash
-make test                                        # headless: 7 runs, cars and bikes in every mode
+make -f eng_game.mk test                         # collision unit tests, then 7 headless runs (cars and bikes, every mode)
+make -f eng_game.mk test-rigid                   # only the collision unit tests (no simulator needed)
 ./eng_game --vehicle h2 --tuned --mode twoway --test 60     # one headless run, printed
 ./eng_game --vehicle lfa --screenshot out.png --at 10       # play 10 s on the autopilot, save a frame
 ```
 
-`--test` drives a run with the built-in autopilot and checks that traffic never overlaps, the run
-moves, the engine makes sound and every frame's simulation fits in 1/60 s. `--autopilot` lets it
+`--test` drives a run with the built-in autopilot and checks that traffic never overlaps, wrecks stay
+out of other vehicles (under 0.5 m deep; it prints the deepest and the pile-ups), the run moves, the
+engine makes sound and every frame's simulation fits in 1/60 s. The crash line gives the closing speed and both
+vehicles' speeds before and after. `tests/rigid_test.cpp` checks the collision physics on its own:
+contact normals and points, momentum and angular momentum kept, energy never gained, the spin's direction. `--autopilot` lets it
 drive in the window too; `--floor-it` drives flat out in a straight line (to see a crash).
 
 The autopilot judges each lane by how long it could keep its speed there, looking at every vehicle
@@ -235,11 +254,13 @@ Sound could not be listened to there (no audio device); the samples were measure
 eng_game.cpp      entry point: options, menu, the run loop, HUD, --test and --screenshot
 game/gfx.hpp      low-poly mesh building and fixed-function OpenGL drawing
 game/models.hpp   the 3D models: cars, trucks, bus, bikes and riders; which model each engine gets
-game/world.hpp    environments, scenery, road geometry, traffic and its driving
+game/world.hpp    environments, scenery, road geometry, traffic and its driving, wrecks and pile-ups
+game/rigid.hpp    2D rigid-body collisions: box contacts and the impulse between two vehicles
 game/player.hpp   the player's vehicle: the simulator's engineSim + engineSound + audio stream
 game/game.hpp     the rules: steering, scoring, near misses, collisions, modes, high scores
 game/draw.hpp     drawing the world, the vehicles and the chase camera
 game/sfx.hpp      synthesised crash, whoosh, horn and beeps
+tests/            unit tests (rigid_test.cpp: the collision physics)
 ```
 
 Like `engine_sim.cpp`, the game is one translation unit that includes the simulator's `src/` and

@@ -32,8 +32,16 @@ eng_game: eng_game.cpp $(HEADERS) | engsim
 run: eng_game
 	./eng_game --engsim $(ENGSIM)
 
-# headless checks: the autopilot drives a car and a bike in every mode, traffic rules are checked
-test: eng_game
+# unit tests for the vehicle-to-vehicle collision physics (game/rigid.hpp: no simulator needed)
+tests/rigid_test: tests/rigid_test.cpp game/rigid.hpp
+	$(CXX) $(CXXFLAGS) $< -o $@
+
+test-rigid: tests/rigid_test
+	./tests/rigid_test
+
+# headless checks: the collision unit tests, then the autopilot drives a car and a bike in every
+# mode, traffic rules are checked
+test: eng_game test-rigid
 	@fail=0; \
 	for run in "lfa endless" "inline4 twoway" "s1000rr endless" "mxking timetrial" "road-glide free" "ca2006 twoway" "agera-r endless"; do \
 		set -- $$run; printf '%-11s %-9s ' $$1 $$2; \
@@ -43,6 +51,6 @@ test: eng_game
 	done; exit $$fail
 
 clean:
-	rm -f eng_game
+	rm -f eng_game tests/rigid_test
 
-.PHONY: all engsim run test clean
+.PHONY: all engsim run test test-rigid clean

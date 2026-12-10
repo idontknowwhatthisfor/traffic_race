@@ -4,6 +4,7 @@
 #include "world.hpp"
 #include "player.hpp"
 #include "sfx.hpp"
+#include "rigid.hpp"
 #include <array>
 #include <map>
 
@@ -164,26 +165,6 @@ struct game {
     // half extents of that footprint along the road's axes (across: x, along: z)
     float extentX() const { float h = heading(); return halfW() * std::fabs(std::cos(h)) + halfL() * std::fabs(std::sin(h)); }
     float extentZ() const { float h = heading(); return halfW() * std::fabs(std::sin(h)) + halfL() * std::fabs(std::cos(h)); }
-
-    // two turned rectangles on the road (centre x, z, heading, half length, half width): how far they
-    // overlap, > 0 (the least push that would part them), or < 0 how far apart they are along the
-    // axis that separates them most (separating axes: each box's two sides)
-    struct box { float x, z, h, hl, hw; };
-    static float overlap(const box &a, const box &b) {
-        float dx = b.x - a.x, dz = b.z - a.z;
-        float least = 1e9f;
-        for (const box *o : {&a, &b})
-            for (int k = 0; k < 2; k++) {
-                // axis: the box's forward (k = 0) or its side (k = 1), as (x, z)
-                float ax = k == 0 ? std::sin(o->h) : std::cos(o->h), az = k == 0 ? std::cos(o->h) : -std::sin(o->h);
-                auto radius = [&](const box &q) {
-                    float fx = std::sin(q.h), fz = std::cos(q.h);
-                    return q.hl * std::fabs(fx * ax + fz * az) + q.hw * std::fabs(fz * ax - fx * az);
-                };
-                least = std::min(least, radius(a) + radius(b) - std::fabs(dx * ax + dz * az));
-            }
-        return least;
-    }
 
     void say(const std::string &s, col c, float x = 0.f) { pops.push_back({s, 0.f, c, x}); }
 
@@ -554,14 +535,6 @@ struct game {
         return lo;
     }
     float fullLock() const { return pv->isBike() ? 0.45f : 0.6f; }  // rad: ~26 / ~34 degrees at the road wheel
-    // a sideways speed, keeping the direction of travel along the road (up or down it)
-    void setLatV(float lv, float v) {
-        float a = std::asin(std::clamp(lv / std::max(v, 1.f), -0.99f, 0.99f));
-        psi = std::cos(psi) >= 0.f ? a : PI - a;
-        latV = std::max(v, 1.f) * std::sin(psi);
-        yaw = psi;  // knocked straight
-        yawRate = 0.f;
-    }
     static inline const float RAIL_X = ROAD_HALF + 0.9f - 0.07f;  // the rails' inner face (see the renderer's rails)
     static constexpr float RAIL_KEEP = 0.85f;   // a hit on the rail keeps at least this share of the speed
     static constexpr float RAIL_DRAG = 1.5f;    // m/s^2 scraping along it
@@ -1270,11 +1243,42 @@ struct game {
     // the player's hitbox against the footprint as drawn, and how deep a contact must go to count
     static constexpr float HIT_W = 0.85f, HIT_L = 0.92f, HIT_DEPTH = 0.1f;
     static constexpr float SWIPE_DEPTH = 0.6f;   // m: a side contact shallower than this is only a scrape
-    static constexpr float SWIPE_KEEP = 0.85f;   // the speed a scrape leaves
     float swipeCool = 0.f;                       // s: a scrape just happened (the next contacts only part us)
 
+    // ---- contacts with other vehicles: rigid boxes on the road (game/rigid.hpp) --------------------
+    // The rules decide what a contact counts as (a scrape, a crash); the motion after it is one
+    // impulse at the contact point between the two boxes, with their masses and turning inertia
+    static constexpr float TOUCH_V = 1.5f;     // m/s closing: slower than this, a shallow contact is only a nudge
+    // the player as a box at the origin of the road-relative frame (z = 0 at pz)
+    rigid::body myBody() const {
+        rigid::body b;
+        float v = static_cast<float>(pv->speed());
+        b.x = px;
+        b.h = heading();
+        b.vx = v * std::sin(psi);
+        b.vz = v * std::cos(psi);
+        b.w = yawRate + spinV;
+        b.m = static_cast<float>(pv->sim.drive.mass());
+        b.hl = HIT_L * halfL();
+        b.hw = HIT_W * halfW();
+        b.I = rigid::boxInertia(b.m, halfL(), halfW());
+        return b;
+    }
+    // back from the boxes: our speed and path from the impulse, the turn into the body's rate (a car)
+    void takeMine(const rigid::body &b, const rigid::body &was) {
+        float v = std::hypot(b.vx, b.vz);
+        if (v > 0.05f) psi += std::remainder(std::atan2(b.vx, b.vz) - psi, 2.f * PI);  // the path, kept continuous
+        pv->setSpeed(v);
+        latV = v * std::sin(psi);
+        px = std::clamp(b.x, -(RAIL_X - extentX()), RAIL_X - extentX());
+        pz += b.z;
+        float dw = b.w - was.w;
+        if (!pv->isBike()) yawRate += dw;
+        else if (ph == phase::play) { yaw = psi; yawRate = 0.f; }  // a bike still ridden is knocked straight
+        else spinV += dw;                                           // a crashed one tumbles
+    }
     // A glancing contact from the side (lane-changing into a car, or one merging into us) is a scrape,
-    // not a crash: the two are pushed apart, it costs some speed and the combo, and the run goes on.
+    // not a crash: it costs the combo and the run goes on (the bump itself is the impulse's).
     // Head-on and rear-end contacts (the overlap deeper along the road than across it), contacts with
     // the body turned well across the road, and deep ones are still crashes. Returns true if forgiven
     bool sideSwipe(trafficCar &t, float rel) {
@@ -1286,10 +1290,6 @@ struct game {
         float across = std::fabs(std::sin(h));                 // 0: lined up with the road, either way
         if (ox > oz || ox > SWIPE_DEPTH || across > 0.5f) return false;
         float side = t.x >= px ? 1.f : -1.f;  // where it is
-        float v = static_cast<float>(pv->speed());
-        // parted: we go back out of it (within the rails) and drift away from it
-        px = std::clamp(px - side * (ox + 0.05f), -(RAIL_X - extentX()), RAIL_X - extentX());
-        setLatV(-side * 2.5f, std::fabs(v));
         // it gives up moving toward us: back to the lane on its own side of the contact
         if ((laneX(t.toLane) - t.x) * side < 0.f || (laneX(t.lane) - t.x) * side < 0.f) {
             int back = laneOf(t.x + side * 0.9f);
@@ -1297,10 +1297,8 @@ struct game {
             t.toLane = t.lane;
             t.blink = 0.f;
         }
-        t.x += side * 0.1f;
         if (swipeCool <= 0.f) {
             st.scrapes++;
-            pv->knock(SWIPE_KEEP);
             combo = 0;
             comboT = 0.f;
             shake = std::max(shake, 0.4f);
@@ -1311,29 +1309,53 @@ struct game {
         return true;
     }
 
-    void crash(trafficCar &t) {
+    // a crash (the impulse has already thrown both): the run ends, or in Free Ride goes on
+    void crash(trafficCar &t, float closing, float kmhBefore, float itKmhBefore) {
         st.crashes++;
-        char buf[200];
-        std::snprintf(buf, sizeof buf, "hit a %s (dir %d) at dz %.1f dx %.2f, me %.0f km/h latV %.1f, it %.0f km/h, its lane %d->%d", t.model->name.c_str(), t.dir,
-                      t.z - pz, t.x - px, pv->kmh(), latV, t.v * 3.6, t.lane, t.toLane);
+        char buf[260];
+        std::snprintf(buf, sizeof buf, "hit a %s (dir %d) at dz %.1f dx %.2f, me %.0f km/h latV %.1f, it %.0f km/h, its lane %d->%d; closing %.1f m/s, after: me %.0f km/h, it %.0f km/h spinning %.1f rad/s",
+                      t.model->name.c_str(), t.dir, t.z - pz, t.x - px, kmhBefore, latV, itKmhBefore, t.lane, t.toLane, closing, pv->kmh(),
+                      std::hypot(t.vx, t.vz) * 3.6, t.spinV);
         crashInfo = buf;
         shake = 1.f;
         if (fx) fx->play(fx->crashB);
-        t.wrecked = true;
-        float side = t.x >= px ? 1.f : -1.f;
-        t.pushX = side * (3.f + static_cast<float>(pv->speed()) * 0.12f);
-        t.spinV = side * 2.5f;
         if (mode == gameMode::freeRide) {
-            // keep driving: the knock costs most of the speed
-            pv->knock(0.35);
-            setLatV(-side * 3.f, static_cast<float>(pv->speed()));
             say("CRASH!", rgb(255, 80, 60));
             return;
         }
         ph = phase::crashed;
         crashT = 0.f;
-        spinV = -side * (2.f + static_cast<float>(pv->speed()) * 0.05f);
         overReason = "CRASHED";
+    }
+
+    // our box against one traffic vehicle: resolve the contact, if any, and apply the rules to it.
+    // Returns true if they touched
+    bool contactWith(trafficCar &t) {
+        double rel = t.z - pz;
+        rigid::body me = myBody(), it = trafficBody(t, pz, t.wrecked);
+        rigid::contact c = rigid::collide(me, it);
+        if (!c.hit) return false;
+        // what it counts as, decided on the contact as it came (before the impulse parts them)
+        bool live = ph == phase::play;
+        bool wreckIt = false, crashed = false;
+        float closing = rigid::closingSpeed(me, it, c);
+        if (!t.wrecked) {
+            // deep, or closing fast (in one frame the impulse parts them, so a hit never gets deeper)
+            if (live && (c.depth > HIT_DEPTH || closing > TOUCH_V)) crashed = !sideSwipe(t, static_cast<float>(rel));
+            // a crash wrecks it; a scrape never does (it drives on); after the run, any hard knock does
+            wreckIt = crashed || (!live && closing > WRECK_HIT);
+            if (wreckIt) {
+                wreck(t);
+                it = trafficBody(t, pz, true);
+            }
+        }
+        float kmhBefore = static_cast<float>(pv->kmh()), itKmhBefore = std::hypot(it.vx, it.vz) * 3.6f;
+        rigid::body was = me;
+        rigid::resolve(me, it, c, HIT_E, HIT_MU);
+        takeMine(me, was);
+        takeTrafficBody(t, it, pz);
+        if (crashed) crash(t, closing, kmhBefore, itKmhBefore);
+        return true;
     }
 
     void update(float dt, controls in) {
@@ -1452,22 +1474,16 @@ struct game {
             oppositeShow = highSpeedShow = 0.f;
         }
 
-        // collisions and close overtakes
+        // collisions (once the countdown is over: wrecks and the crashed car still bump) and close overtakes
         for (trafficCar &t : traffic.cars) {
+            if (ph != phase::countdown && contactWith(t)) {
+                t.relPrev = t.z - pz;
+                continue;
+            }
             double rel = t.z - pz;
             if (!t.wrecked && ph == phase::play) {
-                // the footprints as they are turned (ours by our heading, a wreck's by its spin)
-                // (ours a little inside the body as drawn: the mirrors and bodywork corners don't count)
-                box mine{px, 0.f, heading(), HIT_L * halfL(), HIT_W * halfW()};
-                box its{t.x, static_cast<float>(rel), (t.dir > 0 ? 0.f : PI) + t.spin, t.model->L / 2, t.model->W / 2};
                 // side clearance for near misses: across the road, from our turned footprint
                 float gapX = std::fabs(t.x - px) - (t.model->W / 2 + extentX());
-                if (overlap(mine, its) > HIT_DEPTH) {
-                    if (sideSwipe(t, static_cast<float>(rel))) continue;
-                    crash(t);
-                    if (ph != phase::play) break;
-                    continue;
-                }
                 // it passed us (from ahead to behind the way we are going): a near miss if close and fast
                 bool passed = travel > 0 ? t.relPrev > 0.0 && rel <= 0.0 : t.relPrev < 0.0 && rel >= 0.0;
                 if (passed && gapX < 1.4f && gapX > -0.05f && std::fabs(vFwd) * 3.6f >= hsKmh && mode != gameMode::freeRide) {

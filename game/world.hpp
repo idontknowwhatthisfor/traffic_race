@@ -2,6 +2,7 @@
 // the traffic with its simple driving (lane keeping, following, lane changes with indicators)
 #pragma once
 #include "models.hpp"
+#include "rigid.hpp"
 #include <random>
 
 namespace tr {
@@ -208,10 +209,73 @@ struct trafficCar {
     double relPrev = 0.0; // z relative to the player last frame (near-miss detection)
     float wheelA = 0.f;
     bool brakeLights = false;
-    bool wrecked = false; // hit by the player
-    float spin = 0.f, spinV = 0.f, pushX = 0.f;
+    bool wrecked = false; // knocked out of its lane by a hit: a free rigid body sliding to a stop
+    float spin = 0.f, spinV = 0.f;  // its heading off its lane's, rad, and that's rate (rad/s; + turns the nose to +x)
+    float vx = 0.f, vz = 0.f;       // a wreck's velocity on the road (world axes), m/s
+    float pushX = 0.f;    // a car still driven: a sideways shove (m/s) from a glancing hit, dying away
     const vmodel *model = nullptr;
 };
+
+// ---- traffic as rigid boxes (game/rigid.hpp): for hits with the player and between wrecks and traffic
+constexpr float HIT_E = 0.15f;      // restitution: crumpling bodywork gives back little of the bounce
+constexpr float HIT_MU = 0.5f;      // body panels' friction against each other
+constexpr float WRECK_HIT = 4.f;    // m/s closing: a car hit harder than this by a wreck (or the crashed player) is wrecked too
+inline float trafficMass(int kind) {
+    switch (static_cast<trafficKind>(kind)) {
+    case trafficKind::hatch: return 1150.f;
+    case trafficKind::sedan: case trafficKind::taxi: return 1500.f;
+    case trafficKind::suv: return 2100.f;
+    case trafficKind::pickup: return 2300.f;
+    case trafficKind::van: return 2400.f;
+    case trafficKind::bus: return 13000.f;
+    case trafficKind::boxTruck: return 7500.f;
+    case trafficKind::semi: return 18000.f;
+    case trafficKind::bike: return 300.f;  // bike and rider
+    default: return 1500.f;
+    }
+}
+// a traffic vehicle as a box, z measured from z0. Free: it turns as a hit turns it (a wreck, or one
+// about to be); one still driven holds its heading (its driver keeps it straight), so it only takes the push
+inline rigid::body trafficBody(const trafficCar &t, double z0, bool free) {
+    rigid::body b;
+    b.x = t.x;
+    b.z = static_cast<float>(t.z - z0);
+    b.h = (t.dir > 0 ? 0.f : PI) + t.spin;
+    b.vx = t.wrecked ? t.vx : t.pushX;
+    b.vz = t.wrecked ? t.vz : t.dir * t.v;
+    b.w = t.wrecked ? t.spinV : 0.f;
+    b.m = trafficMass(t.kind);
+    b.hl = t.model->L / 2;
+    b.hw = t.model->W / 2;
+    b.I = free ? rigid::boxInertia(b.m, b.hl, b.hw) : 1e12f;
+    return b;
+}
+// back from the box: a wreck takes all of it; one still driven its speed along its lane and a shove
+inline void takeTrafficBody(trafficCar &t, const rigid::body &b, double z0) {
+    t.x = b.x;
+    t.z = z0 + b.z;
+    if (t.wrecked) {
+        t.vx = b.vx;
+        t.vz = b.vz;
+        t.spinV = b.w;
+        t.v = b.vz * t.dir;
+    } else {
+        t.v = std::max(0.f, b.vz * t.dir);
+        t.pushX = std::clamp(b.vx, -4.f, 4.f);
+    }
+}
+// knocked out of its lane: from now on a free body, sliding at the speed it had
+inline void wreck(trafficCar &t) {
+    if (t.wrecked) return;
+    t.wrecked = true;
+    t.vx = t.pushX;
+    t.vz = t.dir * t.v;
+    t.spinV = 0.f;
+    t.pushX = 0.f;
+}
+// its footprint's half extents across the road and along it, as it is turned
+inline float extentX(const trafficCar &t) { return t.model->W / 2 * std::fabs(std::cos(t.spin)) + t.model->L / 2 * std::fabs(std::sin(t.spin)); }
+inline float extentZ(const trafficCar &t) { return t.model->W / 2 * std::fabs(std::sin(t.spin)) + t.model->L / 2 * std::fabs(std::cos(t.spin)); }
 
 enum class gameMode { endless, twoWay, timeTrial, freeRide };
 inline const char *modeName(gameMode m) {
@@ -261,6 +325,7 @@ struct trafficSystem {
 
     void reset(bool twoWayRoad, float scale, std::uint32_t seed) {
         cars.clear();
+        pileUps = 0;
         twoWay = twoWayRoad;
         speedScale = scale;
         rng.seed(seed);
@@ -355,14 +420,7 @@ struct trafficSystem {
         }
         for (trafficCar &c : cars) {
             if (c.wrecked) {
-                // knocked aside: slides to a stop, spinning
-                c.v = std::max(0.f, c.v - 9.f * dt);
-                c.z += c.dir * c.v * dt;
-                c.x += c.pushX * dt;
-                c.pushX *= std::exp(-2.f * dt);
-                c.spin += c.spinV * dt;
-                c.spinV *= std::exp(-1.5f * dt);
-                c.brakeLights = true;
+                slideWreck(c, dt);
                 continue;
             }
             // follow whatever is ahead in this lane (cars and the player)
@@ -377,8 +435,9 @@ struct trafficSystem {
                     leadV = odir == c.dir ? ov : 0.f;
                 }
             };
+            // (a wreck as it lies, turned across the road)
             for (const trafficCar &o : cars)
-                if (&o != &c) consider(o.x, o.z, o.model->L / 2, o.wrecked ? 0.f : o.v, o.dir, o.model->W / 2, o.lane == c.lane);  // incl. one merging in
+                if (&o != &c) consider(o.x, o.z, extentZ(o), o.wrecked ? 0.f : o.v, o.dir, extentX(o), o.lane == c.lane);  // incl. one merging in
             consider(player.x, player.z, player.halfL, player.v, 1, player.halfW, false);
             float safe = 8.f + c.v * 0.9f;
             float goal = c.want;
@@ -412,7 +471,68 @@ struct trafficSystem {
             float dx = tx - c.x;
             float step = 1.8f * dt;
             c.x += std::clamp(dx, -step, step);
+            // a shove from a glancing hit: the driver catches it within a fraction of a second
+            if (c.pushX != 0.f) {
+                c.x += c.pushX * dt;
+                c.pushX *= std::exp(-5.f * dt);
+                if (std::fabs(c.pushX) < 0.05f) c.pushX = 0.f;
+            }
         }
+        collide(pz);
+    }
+
+    // Wrecks (and cars shoved by a hit) against the rest of the traffic: rigid boxes, as with the
+    // player. A car a wreck hits harder than WRECK_HIT is wrecked too: a pile-up. Driven cars keep
+    // their gaps by themselves, so two of them are never checked
+    int pileUps = 0;  // cars wrecked by other cars (for the tests)
+    void collide(double z0) {
+        for (std::size_t i = 0; i < cars.size(); i++)
+            for (std::size_t j = i + 1; j < cars.size(); j++) {
+                trafficCar &a = cars[i], &b = cars[j];
+                if (!a.wrecked && !b.wrecked && a.pushX == 0.f && b.pushX == 0.f) continue;
+                if (std::fabs(a.z - b.z) > (a.model->L + b.model->L) / 2 || std::fabs(a.x - b.x) > (a.model->L + b.model->L) / 2) continue;
+                rigid::body A = trafficBody(a, z0, a.wrecked), B = trafficBody(b, z0, b.wrecked);
+                rigid::contact k = rigid::collide(A, B);
+                if (!k.hit) continue;
+                if (rigid::closingSpeed(A, B, k) > WRECK_HIT) {
+                    for (trafficCar *q : {&a, &b})
+                        if (!q->wrecked) { wreck(*q); pileUps++; }
+                    A = trafficBody(a, z0, true);
+                    B = trafficBody(b, z0, true);
+                }
+                rigid::resolve(A, B, k, HIT_E, HIT_MU);
+                takeTrafficBody(a, A, z0);
+                takeTrafficBody(b, B, z0);
+            }
+    }
+
+    // A wreck slides to a stop: its wheels still roll along its nose (with the brakes on, 0.6 g), the
+    // tyres scrub its sideways slide off at 0.8 g, and its spin dies away. The guard rails stop it
+    static constexpr float WRECK_ROLL = 6.f, WRECK_SCRUB = 8.f, WRECK_SPIN = 1.5f;
+    static void slideWreck(trafficCar &c, float dt) {
+        float h = (c.dir > 0 ? 0.f : PI) + c.spin;
+        float fx = std::sin(h), fz = std::cos(h), sx = fz, sz = -fx;  // its nose and its side
+        float u = c.vx * fx + c.vz * fz, w = c.vx * sx + c.vz * sz;
+        auto toward0 = [](float q, float d) { return q > 0.f ? std::max(0.f, q - d) : std::min(0.f, q + d); };
+        u = toward0(u, WRECK_ROLL * dt);
+        w = toward0(w, WRECK_SCRUB * dt);
+        c.vx = u * fx + w * sx;
+        c.vz = u * fz + w * sz;
+        c.x += c.vx * dt;
+        c.z += c.vz * dt;
+        c.spin += c.spinV * dt;
+        c.spinV *= std::exp(-WRECK_SPIN * dt);
+        // the rails' inner face (as the player's, RAIL_X in game.hpp): its turned footprint stays off it
+        float edge = ROAD_HALF + 0.83f - extentX(c);
+        if (std::fabs(c.x) > edge) {
+            float side = c.x > 0.f ? 1.f : -1.f;
+            c.x = side * edge;
+            if (c.vx * side > 0.f) c.vx *= -0.2f;
+            c.spinV *= 0.5f;
+        }
+        c.v = c.vz * c.dir;  // along its lane's way (what following traffic and the autopilot read)
+        c.wheelA += u * dt / c.model->wheelR;
+        c.brakeLights = true;
     }
 };
 

@@ -130,6 +130,8 @@ struct playerVehicle {
 
     // a crash in Free Ride: the car loses most of its speed (the clutch slips and the box picks a gear)
     void knock(double keep) { sim.drive.v *= keep; }
+    // a collision's impulse sets the road speed outright (it can push the car along, too)
+    void setSpeed(double v) { sim.drive.v = std::max(0.0, v); }
 };
 
 }  // namespace tr

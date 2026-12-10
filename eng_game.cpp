@@ -159,6 +159,7 @@ static int headlessTest(const gameOptions &o) {
                 g.pmodel.name.c_str(), t->bike ? "bike" : "car", g.pv->kmh(), g.pv->gear(), g.pv->rpm(), loadS);
     const float dt = 1.f / 60.f;
     int frames = 0, overlaps = 0, maxCars = 0;
+    float wreckDepth = 0.f;  // the deepest a wreck got into another vehicle (m)
     double worst = 0.0;
     auto w0 = std::chrono::steady_clock::now();
     double nextReport = 5.0;
@@ -179,7 +180,12 @@ static int headlessTest(const gameOptions &o) {
         for (std::size_t a = 0; a < g.traffic.cars.size(); a++)
             for (std::size_t b = a + 1; b < g.traffic.cars.size(); b++) {
                 const trafficCar &p = g.traffic.cars[a], &q = g.traffic.cars[b];
-                if (p.wrecked || q.wrecked) continue;
+                if (p.wrecked || q.wrecked) {
+                    // wrecks are boxes the collisions keep apart: how far into another vehicle one gets
+                    rigid::contact k = rigid::collide(trafficBody(p, g.pz, true), trafficBody(q, g.pz, true));
+                    if (k.hit) wreckDepth = std::max(wreckDepth, k.depth);
+                    continue;
+                }
                 if (std::fabs(p.x - q.x) < (p.model->W + q.model->W) / 2 - 0.1f && std::fabs(p.z - q.z) < (p.model->L + q.model->L) / 2 - 0.1)
                     overlaps++;
             }
@@ -196,8 +202,8 @@ static int headlessTest(const gameOptions &o) {
     std::printf("result: %s after %.1f s: score %.0f, %.0f m, top %.0f km/h, %d near misses (best combo x%d), %d crash(es), %d scrape(s), %d checkpoint(s)\n",
                 g.ph == phase::over ? g.overReason.c_str() : "still driving", g.st.time, g.st.score, g.st.distance, g.st.topKmh, g.st.nearMisses,
                 g.st.bestCombo, g.st.crashes, g.st.scrapes, g.st.checkpoints);
-    std::printf("perf: %d frames in %.2f s (%.1fx real time), slowest frame %.1f ms, up to %d traffic vehicles, traffic overlaps %d\n", frames, wall,
-                frames * dt / wall, worst * 1000.0, maxCars, overlaps);
+    std::printf("perf: %d frames in %.2f s (%.1fx real time), slowest frame %.1f ms, up to %d traffic vehicles, traffic overlaps %d, %d car(s) wrecked in pile-ups (deepest into another %.2f m)\n", frames, wall,
+                frames * dt / wall, worst * 1000.0, maxCars, overlaps, g.traffic.pileUps, wreckDepth);
     if (g.pv->isBike())
         std::printf("wheelies: control %s, %.1f s with the front up, highest %.0f deg (loops over past %.0f), %d loop-out(s)\n",
                     g.pv->sim.drive.wheelieControl ? "on" : "off", g.st.wheelieTime, g.st.maxWheelie * 57.2958, game::WHEELIE_LOOP * 57.2958, g.st.loopOuts);
@@ -212,7 +218,7 @@ static int headlessTest(const gameOptions &o) {
                 g.pv->sim.drive.P.brakeDecel, peakLat, peakLat / 9.81, slideTime);
     double rms = g.pv->soundCount ? std::sqrt(g.pv->soundSq / g.pv->soundCount) : 0.0;
     std::printf("sound: %.0f s of engine sound synthesised, rms %.3f of full scale, peak %.3f\n", g.pv->soundCount * PHYS_DT, rms, g.pv->soundPeak);
-    bool ok = rms > 0.005 && overlaps == 0 && g.st.distance > 100.0 && worst < 1.0 / 60.0;
+    bool ok = rms > 0.005 && overlaps == 0 && wreckDepth < 0.5f && g.st.distance > 100.0 && worst < 1.0 / 60.0;
     std::printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }
