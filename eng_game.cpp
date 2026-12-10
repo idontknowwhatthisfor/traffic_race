@@ -796,22 +796,15 @@ int main(int argc, char **argv) {
                 };
                 const auto &d = p.sim.drive;
                 bar(H - 112.f, "GAS", static_cast<float>(p.sim.pedal), sf::Color(245, 150, 60));
-                bar(H - 96.f, "BRAKE", d.brake ? (p.isBike() ? 0.15f + 0.85f * g.brakeSqueeze : 1.f) : 0.f, sf::Color(235, 70, 70));
+                bar(H - 96.f, "BRAKE", d.brake ? 1.f : 0.f, sf::Color(235, 70, 70));
                 bar(H - 80.f, "CLUTCH", static_cast<float>(1.0 - d.clutch), sf::Color(80, 140, 240));
-                // a bike's grip meter: its lean against what the tyres hold right now (the power and the
-                // brakes take some), green, amber from 80%, red past it (sliding); and the lean itself
-                if (g.leanSteers()) {
-                    float u = g.leanUse;
-                    sf::Color c = u < 0.8f ? sf::Color(90, 210, 110) : u < 1.f ? sf::Color(245, 190, 60) : sf::Color(240, 60, 50);
-                    bar(H - 128.f, "GRIP", u, c);
-                    hud.text(u > 1.f ? "SLIDING" : std::to_string(static_cast<int>(std::fabs(g.roll) * 57.3f + 0.5f)) + " deg", bx + bw + 12.f, H - 132.f, 13,
-                             u > 1.f ? sf::Color(255, 80, 60) : sf::Color(200, 204, 214), 0.f, 1.f);
-                }
                 // traction control's light: lit while it cuts the power or holds the tail; "TC OFF" when off
-                if (!g.tractionControl) hud.text("TC OFF", bx + bw + 12.f, H - 100.f, 13, sf::Color(255, 150, 60), 0.f, 1.f);
+                // (a car's: a bike's arcade handling has no aids to show)
+                if (p.isBike()) {}
+                else if (!g.tractionControl) hud.text("TC OFF", bx + bw + 12.f, H - 100.f, 13, sf::Color(255, 150, 60), 0.f, 1.f);
                 else if (g.tcActive) hud.text("TC", bx + bw + 12.f, H - 100.f, 15, sf::Color(255, 210, 60), 0.f, 1.f);
                 // stability control's light, beside it: lit while it brakes a wheel; "ESC OFF" when off
-                if (g.leanSteers()) {}  // (a bike steering by its lean has no ESC: its lean controller holds it)
+                if (p.isBike()) {}
                 else if (!g.stabilityControl) hud.text("ESC OFF", bx + bw + 80.f, H - 100.f, 13, sf::Color(255, 150, 60), 0.f, 1.f);
                 else if (g.escActive) hud.text("ESC", bx + bw + 80.f, H - 100.f, 15, sf::Color(255, 210, 60), 0.f, 1.f);
             }

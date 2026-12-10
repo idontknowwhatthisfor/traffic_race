@@ -100,34 +100,20 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   slide when you let go. A TC light next to the pedal bars shows when it acts ("TC OFF" when it's off).
 - **Steering**: the keys are on/off, so the front wheels turn in at a finite rate and return to centre
   faster. Holding a key keeps turning the car further, and letting go leaves it pointing where it got
-  to: steer back to straighten up. Full lock (about 34 degrees for a car, 26 for a bike) is there at
+  to: steer back to straighten up. Full lock (about 34 degrees for a car) is there at
   parking speeds. At speed, assisted steering (the default) gives just the angle the grip left can
   hold (92% of it, as the driver last felt it, following changes over about 0.3 s), so holding a key
   turns as hard as possible without sliding. Steering against a slide gets as much lock as the slide's
   angle and a little more, to catch it. **Manual steering** (pause screen) is full lock at any speed.
   Below a walking pace the car just follows its wheels (a circle about 8 m across at full lock).
-- **Bikes** turn by leaning. With assisted steering the keys ask for a lean (up to 80% of what the
-  tyres can hold right now) and the bars are turned to get there, which means **countersteering**:
-  to lean right the front first flicks left and the bike drifts a touch left as it falls into the
-  turn, then the bars turn in just enough to hold the lean. The lean is an inverted pendulum (gravity
-  pulls it over, the cornering pull stands it up), tipping in (half again quicker than its natural rate) at a rate it can still stop at the goal,
-  so a full flick from one side to the other takes under a second. The path is the bars'
-  own curve, up to what the tyres give with the frame balanced between them: a light front under
-  power, or a light rear braking, holds less lean. Below about 20 km/h (fully by 11), and with the front wheel up,
-  the bars steer directly. Braking leaned over stands the bike up (the front tyre's braking force,
-  off to the side of the steering axis, turns the bars in), so it runs wide rather than falling in,
-  and the brake key squeezes a bike's brakes on over 0.12 s instead of grabbing them. With traction control on, a bike also has the IMU aids that go with
-  leaning: lean-aware traction control, cornering ABS (the brakes get only the grip the lean leaves)
-  and engine-brake control (the throttle is cracked open when the engine would brake the rear too
-  hard). Leaned past what the tyres hold, they slide rather than let go: up to 80% past their grip
-  (at least half their usual grip, so power that lifts the front still leaves a moment) the bike
-  holds its lean but runs wide, the rear steps out and the screen shakes; roll off (or off the
-  brakes) and it gathers itself up. Keep it on until the rear is 50 degrees out, or lean 70 degrees,
-  and it goes down: a **lowside**, which is a crash
-  (in Free Ride it costs most of your speed and you're picked back up). **Manual steering** turns
-  the bars directly instead, on the tyre model above (up to the grip's curve plus a little slip at
-  speed), and the lean just follows the turn; there a rear sliding past 50 degrees off its path
-  lowsides. Opposite lock and the handbrake get no extra lock on a bike.
+- **Bikes** use simple arcade handling, not the tyre model. The keys steer like a car's: holding one
+  keeps turning the bike (all the way round, if you hold it), and letting go leaves it pointing where
+  it got to, so steer back to straighten up. It turns on the bars' own curve (a tight circle at a
+  walking pace) up to a sideways pull of 1.1 g, less on a slippery road and half with the front wheel
+  up, so at speed it takes a wide arc. The nose follows the path and the lean is only drawn: nothing
+  slides, there are no lowsides, and only traffic (or looping a wheelie) crashes a bike. The brakes
+  always get the road's full grip. Traction control, stability control, manual steering and the
+  handbrake only apply to cars.
 - **Handbrake** (Left Shift): locks the rear wheels. They brake on nearly all their grip and keep
   only 30% of it sideways, so the tail swings out with the steering (assisted steering allows at least
   60% of full lock while it's held). Let go and the rear grips again: hold the slide with opposite
@@ -159,10 +145,8 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   below what a grip of 0.8 would give, so the car still stops on snow and sand.
 - **Turning costs speed**: the tyres' forces along the path (scrub, much more in a slide) go into the
   simulation as an equivalent uphill grade, so the engine and gearbox feel it.
-- **Body motion**: a bike leans as its roll (above); a car rolls out of the turn.
-- **Grip meter** (bikes, lean steering): the GRIP bar over the pedal bars is the lean against what the
-  tyres hold right now (power and brakes take some): green, amber from 80%, red and SLIDING past it,
-  with the lean in degrees beside it. The BRAKE bar shows a bike's brakes squeezing on. The nose dives under braking and squats under power (gear changes show).
+- **Body motion**: a bike leans into the turn (drawn only, up to about 45 degrees); a car rolls out of it.
+- **Pitch**: the nose dives under braking and squats under power (gear changes show).
 
 - **Wheelies** (bikes): the bike and rider pivot about the rear tyre. Drive force lifts the front
   through the centre of mass's height and gravity holds it down, balanced so the front lifts at the
@@ -171,7 +155,7 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   Panigale V4, F4 RR) lift in 1st and 2nd at full throttle. Manual mode (T) and a downshift (Q), or
   a slow corner, get you there. Tap the throttle to hold it and ease off or brake to bring it down.
   It balances at about 46 degrees; beyond that gravity pulls it further up, and you can stand it vertical, but only the brake brings it back from there. Past 95 degrees it loops over, which is a crash (in Free Ride it only costs speed). Steering
-  is weak with the front up. A wheelie of a second or more scores 100 points a second, or 150 past
+  is halved with the front up. A wheelie of a second or more scores 100 points a second, or 150 past
   30 degrees. The RSV4, ZX-10R, MX King and Road Glide don't make enough drive force to lift it.
 
 **Manual and the clutch.** T switches to manual in the gear that suits the road speed. A car goes

@@ -121,8 +121,6 @@ struct playerVehicle {
     double baseBrake = 8.0;
     double gripBrake = 8.0;
     void setGrip(double mu) { sim.drive.P.brakeDecel = gripBrake = std::min(BRAKE_BOOST * baseBrake, 0.95 * std::max(mu, BRAKE_MIN_MU) * 9.81); }
-    // a leaned bike's cornering ABS: only the grip the lean leaves (gripBrake again when upright)
-    void capBrakes(double decel) { sim.drive.P.brakeDecel = std::min(gripBrake, decel); }
 
     // the tyres' cornering drag (scrub while turning, much more while sliding), handed to the
     // simulation as the equivalent uphill grade so it acts through its own integrator
