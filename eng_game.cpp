@@ -531,7 +531,6 @@ int main(int argc, char **argv) {
                         snd.tractionControl = !snd.tractionControl;
                         snd.save();
                         g.tractionControl = snd.tractionControl;
-            g.stabilityControl = snd.stabilityControl;
                     } else if (d && soundRow == soundSettings::COUNT + 2) {  // stability control on <-> off
                         snd.stabilityControl = !snd.stabilityControl;
                         snd.save();
@@ -596,6 +595,7 @@ int main(int argc, char **argv) {
             g.manualSteer = snd.manualSteer;
             g.noTraffic = !traffic;
             g.tractionControl = snd.tractionControl;
+            g.stabilityControl = snd.stabilityControl;
             ren.setEnvironment(*g.env);
             g.begin(opt.seed ? opt.seed : static_cast<std::uint32_t>(std::time(nullptr)));
             g.pv->startAudio(muted || !opt.screenshot.empty());
