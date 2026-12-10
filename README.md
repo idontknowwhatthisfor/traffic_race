@@ -41,6 +41,7 @@ elsewhere. The font comes from the simulator's folder too.
 | Left Shift | Handbrake: locks the rear wheels to slide on purpose (see Handling) |
 | Alt / Option | Clutch, in manual (see below) |
 | V | Bikes: wheelie control on / off (kept for later runs) |
+| G | Minimap: a yellow line through the traffic, the clear path with the least steering from you to the top of the map (at your current speed; it stops short where there is no way through) |
 | M | Mute |
 | P / Esc | Pause / menu |
 | Up / Down, Left / Right (paused) | Settings: master, engine and effects volume, and the steering (assisted or manual), saved to `settings.txt` |
