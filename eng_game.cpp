@@ -548,7 +548,7 @@ int main(int argc, char **argv) {
     soundSettings snd;
     snd.load();
     int soundRow = 0;  // the pause screen's selected row: the sound sliders, then the steering
-    const int PAUSE_ROWS = soundSettings::COUNT + 3;  // + steering, traction control, stability control
+    const int PAUSE_ROWS = soundSettings::COUNT + 4;  // + steering, traction control, stability control, brake bias
     hudKit hud{&window, &font, {}};
 
     enum class screen { menu, loading, run, paused };
@@ -650,6 +650,10 @@ int main(int argc, char **argv) {
                         snd.stabilityControl = !snd.stabilityControl;
                         snd.save();
                         g.stabilityControl = snd.stabilityControl;
+                    } else if (d && soundRow == soundSettings::COUNT + 3) {  // brake bias: AUTO, 10% .. 90% front
+                        snd.brakeBias = std::clamp(snd.brakeBias + 10 * d, 0, 90);
+                        snd.save();
+                        g.brakeBias = snd.brakeBias / 100.f;
                     } else if (d) {
                         snd.change(soundRow, d);
                         applySound();
@@ -712,6 +716,7 @@ int main(int argc, char **argv) {
             g.noTraffic = !traffic;
             g.tractionControl = snd.tractionControl;
             g.stabilityControl = snd.stabilityControl;
+            g.brakeBias = snd.brakeBias / 100.f;
             ren.setEnvironment(*g.env);
             g.begin(opt.seed ? opt.seed : static_cast<std::uint32_t>(std::time(nullptr)));
             g.pv->startAudio(muted || !opt.screenshot.empty());
@@ -911,6 +916,16 @@ int main(int argc, char **argv) {
                     hud.rect(bx, y, bw * std::clamp(frac, 0.f, 1.f), bh, fill);
                 };
                 const auto &d = p.sim.drive;
+                // the brake bias: the front's share (setting, or AUTO's split as the loads are now)
+                if (!p.isBike()) {
+                    float y = H - 128.f, f = std::clamp(g.brakeFrontNow, 0.f, 1.f);
+                    hud.text("BIAS", 16.f, y - 4.f, 12, sf::Color(200, 204, 214), 0.f, 1.f);
+                    hud.rect(bx, y, bw, bh, sf::Color(40, 44, 56, 220));
+                    hud.rect(bx, y, bw * f, bh, sf::Color(235, 70, 70));
+                    hud.rect(bx + bw * 0.5f - 1.f, y - 2.f, 2.f, bh + 4.f, sf::Color(230, 230, 240, 160));  // 50:50
+                    std::string t = std::to_string(static_cast<int>(std::lround(f * 100.f))) + "% F" + (g.brakeBias > 0.f ? "" : "  AUTO");
+                    hud.text(t, bx + bw + 12.f, y - 4.f, 12, sf::Color(200, 204, 214), 0.f, 1.f);
+                }
                 bar(H - 112.f, "GAS", static_cast<float>(p.sim.pedal), sf::Color(245, 150, 60));
                 bar(H - 96.f, "BRAKE", d.brake ? 1.f : 0.f, sf::Color(235, 70, 70));
                 bar(H - 80.f, "CLUTCH", static_cast<float>(1.0 - d.clutch), sf::Color(80, 140, 240));
@@ -1000,6 +1015,16 @@ int main(int argc, char **argv) {
                     hud.text("STABILITY CTRL", bx, y, 18, c);
                     hud.text(snd.stabilityControl ? "< ON >" : "< OFF >", bx + 440.f, y, 18, c, 1.f);
                 }
+                {  // brake bias
+                    int r = soundSettings::COUNT + 3;
+                    bool sel = r == soundRow;
+                    float y = y0 + r * 40.f + 10.f;
+                    if (sel) hud.rect(bx - 10.f, y - 4.f, 460.f, 34.f, sf::Color(255, 210, 60, 50));
+                    sf::Color c = sel ? sf::Color(255, 220, 90) : sf::Color(225, 225, 235);
+                    hud.text("BRAKE BIAS", bx, y, 18, c);
+                    std::string val = snd.brakeBias > 0 ? std::to_string(snd.brakeBias) + "% FRONT" : "AUTO";
+                    hud.text("< " + val + " >", bx + 440.f, y, 18, c, 1.f);
+                }
                 {  // what the selected driving setting does
                     const char *help = soundRow == soundSettings::COUNT
                                            ? (snd.manualSteer ? "manual: full lock at any speed, steer with care" : "assisted: full lock turns as hard as the grip allows")
@@ -1009,6 +1034,9 @@ int main(int argc, char **argv) {
                                        : soundRow == soundSettings::COUNT + 2
                                            ? (snd.stabilityControl ? "on: brakes single wheels to hold the tail in line, braking or lifting"
                                                                   : "off: braking or a lift mid-turn can step the tail out")
+                                       : soundRow == soundSettings::COUNT + 3
+                                           ? (snd.brakeBias > 0 ? "front's share of the braking: more pushes wide, less steps the tail out"
+                                                                : "auto: split by the load on each axle, so neither locks first")
                                            : "";
                     hud.text(help, W / 2, y0 + PAUSE_ROWS * 40.f + 14.f, 13, sf::Color(190, 195, 205), 0.5f, 1.f);
                 }

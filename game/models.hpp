@@ -429,7 +429,7 @@ inline vmodel playerModelFor(const std::string &id, bool bike) {
 // stickier rubber, the F1 car with its downforce averaged in, cruisers and the underbone below a
 // sport bike.
 inline float tyreGrip(const std::string &id, bool bike) {
-    if (id == "ca2006") return 2.6f;
+    if (id == "ca2006") return 2.2f;
     if (id == "agera-r" || id == "laferrari" || id == "lfa" || id == "rs3" || id == "rb26") return 1.25f;
     if (id == "road-glide" || id == "mxking") return 1.0f;
     return bike ? 1.2f : 1.1f;
@@ -444,7 +444,7 @@ struct chassis {
     float cogH = 0.5f;       // m above the road
     float slipPeak = 0.12f;  // rad: the tyres' peak (more is a slide)
     float awdRear = 0.6f;    // all-wheel drive: share of the drive to the rear
-    float brakeFront = 0.65f; // share of the braking on the front axle
+    float brakeFront = 0.65f; // share of the braking on the front axle (the AUTO split follows the loads; this when they say nothing)
     float rearGrip = 1.25f;  // the rear tyres' sideways grip against the front's: well more, so the car
                              // understeers at the limit and the tail stays put (forgiving, if not a racer's set-up)
 };
@@ -462,7 +462,7 @@ inline chassis chassisFor(const std::string &id, bool bike) {
     else if (is("mustang")) { c.frontW = 0.55f; c.cogH = 0.52f; }
     else if (is("lfa")) { c.frontW = 0.48f; c.cogH = 0.45f; }                                     // front-mid V10, rear transaxle
     else if (is("agera") || is("laferrari")) { c.frontW = 0.42f; c.cogH = 0.40f; }               // mid-engined
-    else if (is("ca2006")) { c.frontW = 0.46f; c.cogH = 0.30f; c.slipPeak = 0.08f; }            // F1: stiff, low
+    else if (is("ca2006")) { c.frontW = 0.50f; c.cogH = 0.30f; c.slipPeak = 0.11f; c.rearGrip = 1.4f; c.brakeFront = 0.78f; }  // F1: low, tail planted
     else { c.frontW = 0.55f; c.cogH = 0.50f; }
     return c;
 }

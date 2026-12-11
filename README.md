@@ -99,6 +99,13 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   stability control, braking single wheels (twice as hard as one wheel's brake alone would) for a yaw moment that keeps the body turning with its
   path, at some cost in speed. It stays out of the way while the handbrake is held, then catches the
   slide when you let go. A TC light next to the pedal bars shows when it acts ("TC OFF" when it's off).
+- **Brakes**: each axle brakes with at most 95% of its grip (ABS), so it keeps some sideways grip;
+  braking the split asks of an axle beyond that is lost, and the car takes longer to stop. **Brake
+  bias** (pause screen) sets the front's share: AUTO (the default) splits it by the load on each axle
+  as it is, so neither runs out first in a straight line; 10% to 90% fixes it. More to the front
+  pushes wide when braking in a turn; less lets the tail step out. Braking hard in a turn still moves
+  so much load forward that the rear can lose its grip at AUTO; 80 to 90% keeps it in line, but the car
+  stops in a longer distance.
 - **Steering**: the keys are on/off, so the front wheels turn in at a finite rate and return to centre
   faster. Holding a key keeps turning the car further, and letting go leaves it pointing where it got
   to: steer back to straighten up. Full lock (about 34 degrees for a car) is there at
@@ -141,7 +148,7 @@ The simulator moves the vehicle along the road; the sideways part is the game's 
   wrecks that one too (a pile-up). After a run ends, your sliding car does the same. A car you
   only scrape is driven on: its driver keeps it straight, so it only takes the push and catches it.
 - **Grip**: mu comes from the vehicle (`tyreGrip` in `game/models.hpp`: 1.0 for the cruiser and
-  underbone up to 2.6 for the F1 car's downforce), made 25% more, times the world's grip, of which a
+  underbone up to 2.2 for the F1 car's downforce), made 25% more, times the world's grip, of which a
   slippery road only takes half (Suburb 1.0, Night 0.96, Desert 0.93, Snow 0.75). The world's grip also caps the brakes (which are 30% stronger than the simulator's), though never
   below what a grip of 0.8 would give, so the car still stops on snow and sand.
 - **Turning costs speed**: the tyres' forces along the path (scrub, much more in a slide) go into the

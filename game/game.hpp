@@ -101,6 +101,8 @@ struct game {
     float rearUse = 0.f, frontUse = 0.f;  // drive force against the axle's grip
     bool tractionControl = true;  // the setting (pause screen): cuts the power before the wheels spin
     bool stabilityControl = true; // the setting (pause screen): brakes single wheels to hold the tail in line (ESC)
+    float brakeFrontNow = 0.5f;   // the front's share of the braking as it is now (the setting, or AUTO's split by the loads)
+    float brakeBias = 0.f;        // the setting (pause screen): the front axle's share of the braking; 0: AUTO, by the axles' loads
     float tcCut = 1.f;        // traction control's throttle factor
     bool tcActive = false;
     bool escActive = false;   // stability control braking a wheel this frame
@@ -690,13 +692,25 @@ struct game {
         float nF = std::max(0.f, g * b / L - aL * ch.cogH / L), nR = std::max(0.f, g * a / L + aL * ch.cogH / L);
         // what each axle passes along the road: the drive (on the driven wheels) or the brakes (by the bias)
         float driveF = 0.f, driveR = 0.f, fxF = 0.f, fxR = 0.f;
+        // the brakes' split: the setting, or (AUTO) the axles' share of the load as it is, so neither runs
+        // out first in a straight line (electronic brake-force distribution); the chassis's own split if
+        // the loads say nothing. Kept for the HUD
+        brakeFrontNow = brakeBias > 0.f ? brakeBias : nF + nR > 0.1f ? nF / (nF + nR) : ch.brakeFront;
         if (aDrive > 0.f) {
             float rearShare = ch.drive == driveLayout::fwd ? 0.f : ch.drive == driveLayout::rwd ? 1.f : ch.awdRear;
             driveF = aDrive * (1.f - rearShare);
             driveR = aDrive * rearShare;
         } else {
-            fxF = -aDrive * ch.brakeFront;
-            fxR = -aDrive * (1.f - ch.brakeFront);
+            float front = brakeFrontNow;
+            fxF = -aDrive * front;
+            fxR = -aDrive * (1.f - front);
+            // ABS: an axle brakes no harder than ABS_USE of its grip (so it keeps some sideways grip);
+            // the braking the bias asks of it beyond that is lost, and the car stops in a longer distance
+            float capBF = ABS_USE * mu * nF, capBR = ABS_USE * mu * nR;
+            float lost = std::max(0.f, fxF - capBF) + std::max(0.f, fxR - capBR);
+            fxF = std::min(fxF, capBF);
+            fxR = std::min(fxR, capBR);
+            if (live && v > 0.5f && lost > 0.f) pv->knock(1.f + lost * dt / sp);  // give back what wasn't braked
         }
         // wheelspin: drive beyond an axle's grip is lost, and that axle is all used up along the road
         float spinF = std::max(0.f, driveF - mu * nF), spinR = std::max(0.f, driveR - mu * nR);
@@ -1011,6 +1025,7 @@ struct game {
     }
 
     static constexpr float SPIN_LOSS = 0.5f;        // the share of the drive past the grip that wheelspin takes off the speed
+    static constexpr float ABS_USE = 0.95f;         // the most of an axle's grip its brakes use (the rest stays sideways)
     static constexpr float ESC_POWER = 2.f;         // stability control's yaw moment against its usual one-wheel braking
 
     void loopOut() {
@@ -1329,6 +1344,7 @@ struct soundSettings {
     bool manualSteer = false;  // the steering setting (not a slider: the pause screen's rows after them)
     bool tractionControl = true;  // traction control
     bool stabilityControl = true; // stability control (ESC)
+    int brakeBias = 0;            // the front's share of the braking, % in steps of 10 (10..90); 0: AUTO (by the axles' loads)
     std::string path = "settings.txt";
     static constexpr int COUNT = 3;
     static constexpr const char *NAMES[COUNT] = {"MASTER", "ENGINE", "EFFECTS"};
@@ -1345,12 +1361,13 @@ struct soundSettings {
             else if (k == "manualSteer") manualSteer = v != 0;
             else if (k == "tractionControl") tractionControl = v != 0;
             else if (k == "stabilityControl") stabilityControl = v != 0;
+            else if (k == "brakeBias") brakeBias = v < 10 ? 0 : std::clamp(v / 10 * 10, 10, 90);
         }
     }
     void save() const {
         std::ofstream f(path);
         f << "master " << master << "\nengine " << engine << "\neffects " << effects << "\nmanualSteer " << (manualSteer ? 1 : 0) << "\ntractionControl " << (tractionControl ? 1 : 0)
-          << "\nstabilityControl " << (stabilityControl ? 1 : 0) << '\n';
+          << "\nstabilityControl " << (stabilityControl ? 1 : 0) << "\nbrakeBias " << brakeBias << '\n';
     }
     void change(int i, int d) { int &v = at(i); v = std::clamp(v + d * 10, 0, 100); save(); }
 };
