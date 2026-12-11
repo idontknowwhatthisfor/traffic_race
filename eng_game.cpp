@@ -165,12 +165,33 @@ static int headlessTest(const gameOptions &o) {
     double nextReport = 5.0;
     float peakLat = 0.f, slideTime = 0.f;
     double preplay = 0.0;  // s of countdown, left out of the average speed
+    float whyT[game::AP_WHYS] = {}, shortT = 0.f;  // s in each throttle state (see game::apWhy), s with no clear line
+    // APTRACE=1 (or 3: every 3 frames, not 15) prints the autopilot's state; APTRACE=2 adds the traffic near us
+    const char *trace = std::getenv("APTRACE");
     for (float t2 = 0.f; t2 < o.testSeconds; t2 += dt, frames++) {
         controls in = o.floorIt ? controls{true, false, 0.f} : g.autopilot();
         if (g.ph == phase::countdown) preplay += dt;
         auto f0 = std::chrono::steady_clock::now();
         g.update(dt, in);
+        if (trace && g.ph == phase::play && frames % (trace[0] == '3' ? 3 : 15) == 0) {
+            int ahead = 0;
+            float nearZ = 1e9f;  // the nearest car ahead within 2 m of our x
+            for (const trafficCar &t : g.traffic.cars) {
+                float rz = static_cast<float>(t.z - g.pz);
+                if (rz > 0.f && rz < 150.f) { ahead++; if (std::fabs(t.x - g.px) < 2.f) nearZ = std::min(nearZ, rz); }
+            }
+            std::printf("TR %6.2f %5.1f km/h %c%c why %d noline %d asp %d x %5.2f lane %d line %4.0f m aim %5.2f psi %5.2f cars<150m %2d nearest %4.0f m\n",
+                        g.st.time, g.pv->kmh(), in.gas ? 'G' : '-', in.brake ? 'B' : '-', g.apWhy, g.apShort, g.apAsp, g.px, g.laneOf(g.px),
+                        g.apPath.empty() ? 0.f : g.apPath.back().z, g.apPathAim, g.psi, ahead, nearZ);
+            if (trace[0] == '2')
+                for (const trafficCar &t : g.traffic.cars) {
+                    float rz = static_cast<float>(t.z - g.pz);
+                    if (rz > -30.f && rz < 200.f) std::printf("   car z %6.1f x %5.2f lane %d->%d %5.1f km/h dir %d\n", rz, t.x, t.lane, t.toLane, t.v * 3.6f, t.dir);
+                }
+        }
         if (g.ph == phase::play) {
+            whyT[g.apWhy] += dt;
+            if (g.apShort) shortT += dt;
             peakLat = std::max(peakLat, std::fabs(g.aLat));
             if (g.sliding) slideTime += dt;
         }
@@ -212,8 +233,11 @@ static int headlessTest(const gameOptions &o) {
     double window = std::max(o.testSeconds - preplay, 1e-3);
     std::printf("average: %.1f km/h over %.0f s (%.1f km/h while driving)\n", g.st.distance / window * 3.6, window,
                 g.st.time > 0 ? g.st.distance / g.st.time * 3.6 : 0.0);
-    if (!o.floorIt)
+    if (!o.floorIt) {
         std::printf("autopilot: %d lane changes (%d across 2+ lanes), %d moves given up\n", g.apChanges, g.apCuts, g.apAborts);
+        std::printf("throttle: gas %.1f s, off for room %.1f s, braking %.1f s, off for oncoming %.1f s, lift %.1f s, closing %.1f s, wheelie %.1f s; no clear line %.1f s\n",
+                    whyT[0], whyT[1], whyT[2], whyT[3], whyT[4], whyT[5], whyT[6], shortT);
+    }
     std::printf("handling: tyre grip mu %.2f (brakes %.1f m/s^2), peak lateral %.1f m/s^2 (%.2f g), sliding %.1f s\n", g.mu,
                 g.pv->sim.drive.P.brakeDecel, peakLat, peakLat / 9.81, slideTime);
     double rms = g.pv->soundCount ? std::sqrt(g.pv->soundSq / g.pv->soundCount) : 0.0;

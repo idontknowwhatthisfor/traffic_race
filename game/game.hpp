@@ -28,7 +28,7 @@ struct apConfig {
     float deepCost = 0.f;       // s more per oncoming lane between it and our side of the road (off: made two-way worse in sweeps)
     float behindMargin = 8.f;   // m kept to a faster car coming up behind, on top of its closing
     float steerK = 2.f;         // 1/s: sideways speed asked for per metre off the line
-    float gasK = 1.3f;          // throttle only with this many times the room needed (+10 m)
+    float gasK = 1.3f;          // throttle only with this many times the room needed (+gasPad)
     float hugRange = 0.f;       // m: how far ahead a slower car beside us starts the hug toward the line (0: no hugging, for near misses only)
     float hugGap = 0.7f;        // m of side clearance aimed for when passing it (a near miss is under 1.4 m)
     float oncomingMinKmh = 150.f; // two-way: no move into an oncoming lane below this (x the vehicle's speed scale; slow = dense traffic, no way back)
@@ -55,16 +55,33 @@ struct apConfig {
     float pathLook = 540.f;     // m: how far ahead it plans
     float pathOncomingSlow = 3.f; // m per row in an oncoming lane below oncomingMinKmh (the lane logic stays out of them then)
     float pathShort = 2.f;      // s: a line that runs out sooner than this at our speed is no way through: steer for the lane logic's lane
-    float pathCentre = 0.05f;
+    float pathCentre = 0.05f;   // m of cost per metre off a lane's centre, per row (settles in a lane when the road is clear)
     float pathNowT = 0.6f;      // s: how far ahead (in time) cars block the line where they are now
-    float pathHardT = 2.f;      // s: meeting a car sooner than this on the line is ruled out, not just costly   // m of cost per metre off a lane's centre, per row (settles in a lane when the road is clear)
+    float gasPad = 10.f;        // m: throttle only with this much room on top of gasK x the room needed
+    // speeding up along the line (path mode): the line is planned aspDv faster than we are going, so it goes round slower
+    // cars instead of sitting behind them, and a car blocks it wherever it would be at either speed
+    float aspDv = 8.f;          // m/s: the line is planned this much faster than we are going (0: at our speed) ...
+    float aspAcc = 3.f;         // m/s^2: ... getting there at this rate
+    float aspShort = 4.f;       // s: that line has to run this far at our speed to be used (else the line at our speed)
+    float gasLine = 1.f;        // 1: throttle whenever that faster line is there with no meeting within gasMeetT s, unless braking
+    float gasMeetT = 4.f;       // s
+    // two-way safety for path mode
+    float onBrakeSame = 1.f;    // 1: still brake for cars going our way when the nearest danger is an oncoming one
+    float shortOwnSide = 1.f;   // 1: with no line, never steer for an oncoming lane
+    float slowNoOnc = 2.f;      // 1: below oncomingMinKmh and all on our side, the line stays out of the oncoming lanes; 2: also takes us back out of one
+    float hardOnc = 4.f;        // s: meeting an oncoming car sooner than this on the line is ruled out (<0: pathHardT)
+    float meetOnc = 40.f;       // m of the line's cost for a cell where we would meet an oncoming car later (same way: 6)
+    float pathHardT = 2.f;      // s: meeting a car sooner than this on the line is ruled out, not just costly
     bool set(const std::string &name, float v) {
         struct { const char *n; float *p; } f[] = {{"brakeFrac", &brakeFrac}, {"oncomingK", &oncomingK}, {"horizon", &horizon},
             {"switchGain", &switchGain}, {"laneCost", &laneCost}, {"oncomingCost", &oncomingCost}, {"behindMargin", &behindMargin},
             {"steerK", &steerK}, {"gasK", &gasK}, {"nearBonus", &nearBonus}, {"hugRange", &hugRange}, {"hugGap", &hugGap}, {"oncomingMinKmh", &oncomingMinKmh}, {"maxClosing", &maxClosing},
             {"speedK", &speedK}, {"deepCost", &deepCost}, {"liftKmh", &liftKmh}, {"liftDist", &liftDist},
             {"path", &path}, {"lookT", &lookT}, {"lookMin", &lookMin}, {"gripFrac", &gripFrac}, {"tLag", &tLag}, {"pathMargin", &pathMargin},
-            {"pathShift", &pathShift}, {"pathOncoming", &pathOncoming}, {"pathHold", &pathHold}, {"pathLook", &pathLook}, {"pathCentre", &pathCentre}, {"pathOncomingSlow", &pathOncomingSlow}, {"pathShort", &pathShort}, {"pathNowT", &pathNowT}, {"pathHardT", &pathHardT}};
+            {"pathShift", &pathShift}, {"pathOncoming", &pathOncoming}, {"pathHold", &pathHold}, {"pathLook", &pathLook}, {"pathCentre", &pathCentre}, {"pathOncomingSlow", &pathOncomingSlow}, {"pathShort", &pathShort}, {"pathNowT", &pathNowT}, {"pathHardT", &pathHardT},
+            {"gasPad", &gasPad}, {"gasLine", &gasLine}, {"gasMeetT", &gasMeetT},
+            {"aspDv", &aspDv}, {"aspAcc", &aspAcc}, {"aspShort", &aspShort}, {"meetOnc", &meetOnc},
+            {"shortOwnSide", &shortOwnSide}, {"onBrakeSame", &onBrakeSame}, {"hardOnc", &hardOnc}, {"slowNoOnc", &slowNoOnc}};
         for (auto &e : f)
             if (name == e.n) { *e.p = v; return true; }
         return false;
@@ -294,7 +311,7 @@ struct game {
         return roomAt(laneX(lane), 0.9f, v, mine, occupied, tBehind);
     }
     // the same for a strip of road centred at x: what is within margin of touching us there
-    laneRoom roomAt(float x, float margin, float v, bool mine, bool occupied, float tBehind) const {
+    laneRoom roomAt(float x, float margin, float v, bool mine, bool occupied, float tBehind, bool sameWayOnly = false) const {
         laneRoom r;
         struct ahead { float gap, v; bool oncoming; };
         ahead a[64];
@@ -305,7 +322,7 @@ struct game {
             // where it is, the lane it is sliding into and the one it is indicating for all count
             float reach = t.model->W / 2 + halfW() + margin;
             bool near = std::fabs(t.x - x) < reach || (!t.wrecked && (std::fabs(laneX(t.lane) - x) < reach || std::fabs(laneX(t.toLane) - x) < reach));
-            if (!near) continue;
+            if (!near || (sameWayOnly && t.dir < 0)) continue;
             float rel = static_cast<float>(t.z - pz);
             float gap = std::fabs(rel) - t.model->L / 2 - halfL();
             if (rel < 0.f || gap < 3.f) {
@@ -357,23 +374,37 @@ struct game {
     struct pathPt { float x, z; };
     std::vector<pathPt> clearPath(float ahead, float margin = 0.35f, float shiftK = 1.f, float onCost = 0.f, float hold = 0.f,
                                   const std::vector<pathPt> *prev = nullptr, double prevZ0 = 0.0, float centre = 0.f,
-                                  float nowT = 1e9f, float hardT = 0.f) const {
+                                  float nowT = 1e9f, float hardT = 0.f, float *meetZ = nullptr, float vPlan = 0.f, float accel = 0.f, float meetOnc = 6.f, float hardOnc = -1.f, bool noOnc = false) const {
         constexpr float STEP = 5.f, COL = 0.3f;
         const int rows = static_cast<int>(ahead / STEP) + 1;
         const float xLim = ROAD_HALF - halfW() - 0.15f;  // the centre stays this far in from the edges
         const int cols = static_cast<int>(2.f * xLim / COL) + 1;
         auto colX = [&](int c) { return -xLim + c * COL; };
-        const float vp = std::max(static_cast<float>(pv->speed()), 8.f);  // m/s: standing still, plan as if moving off
-        const float dt = STEP / vp;
-        const int shift = std::max(1, static_cast<int>(shiftK * latCap(vp) * dt / COL));  // columns we can move per row
-        constexpr std::uint8_t MEET = 1, NOW = 2;  // a cell's state: we would meet a car there / a car is there now
+        const float v0 = std::max(static_cast<float>(pv->speed()), 8.f);  // m/s: standing still, plan as if moving off
+        // the speed we plan at, row by row: our speed now, or (vPlan, accel) changing from it to vPlan at accel
+        std::vector<float> tRow(static_cast<size_t>(rows)), vRow(static_cast<size_t>(rows));
+        std::vector<int> shiftRow(static_cast<size_t>(rows));
+        for (int r = 0; r < rows; r++) {
+            float d = r * STEP, vt = v0, tt = d / v0;
+            if (vPlan > 0.f && accel > 0.f && std::fabs(vPlan - v0) > 0.1f) {
+                float vEnd = std::max(vPlan, 8.f), a = vEnd > v0 ? accel : -accel;
+                float dCh = (vEnd * vEnd - v0 * v0) / (2.f * a);
+                if (d < dCh) { vt = std::sqrt(std::max(v0 * v0 + 2.f * a * d, 1.f)); tt = (vt - v0) / a; }
+                else { vt = vEnd; tt = (vEnd - v0) / a + (d - dCh) / vEnd; }
+            } else if (vPlan > 0.f) { vt = std::max(vPlan, 8.f); tt = d / vt; }
+            tRow[static_cast<size_t>(r)] = tt; vRow[static_cast<size_t>(r)] = vt;
+            shiftRow[static_cast<size_t>(r)] = std::max(1, static_cast<int>(shiftK * latCap(vt) * (STEP / vt) / COL));  // columns we can move per row
+        }
+        const float tEnd = tRow.back();
+        const bool profiled = vPlan > 0.f;  // planning at another speed: a car blocks wherever it would be at either speed (or between)
+        constexpr std::uint8_t MEET = 1, MEETO = 2, NOW = 3;  // a cell's state: we would meet a car there (MEETO: head on) / a car is there now
         constexpr float MEET_COST = 6.f;           // m of steering across worth to stay out of a MEET cell
         std::vector<std::uint8_t> blocked(static_cast<size_t>(rows * cols), 0);
         if (!emptyRoad())
             for (const trafficCar &t : traffic.cars) {
                 float zr = static_cast<float>(t.z - pz);
                 float vz = t.wrecked ? t.vz : t.dir * t.v;
-                if (zr + vz * (ahead / vp) < -40.f && zr < -40.f) continue;  // behind us and staying there
+                if (zr + vz * tEnd < -40.f && zr < -40.f) continue;  // behind us and staying there
                 float lo = t.x, hi = t.x;
                 if (!t.wrecked) {  // the lane it is in and the one it is moving (or indicating) to
                     lo = std::min({lo, laneX(t.lane), laneX(t.toLane)});
@@ -382,7 +413,7 @@ struct game {
                 float reach = t.model->W / 2 + halfW() + margin;
                 // the band of z around it we must not be in: both lengths, a margin, and how far it and
                 // we move against each other in one row's time
-                float zReach = (t.model->L / 2 + halfL()) + 2.f + std::fabs(vp - vz) * dt * 0.5f;
+                const float zReach0 = (t.model->L / 2 + halfL()) + 2.f;
                 // and where it is now, as the map shows it (even if it will have moved on by the time we get there)
                 float zNow = t.model->L / 2 + halfL() + STEP * 0.5f + 1.f;
                 auto mark = [&](int r, float cx0, float cx1, std::uint8_t how) {
@@ -394,21 +425,26 @@ struct game {
                     }
                 };
                 for (int r = 1; r < rows; r++) {
-                    float d = r * STEP, tt = d / vp;
+                    float d = r * STEP, tt = tRow[static_cast<size_t>(r)], vr = vRow[static_cast<size_t>(r)];
+                    float zReach = zReach0 + std::fabs(vr - vz) * (STEP / vr) * 0.5f;
                     if (tt <= nowT && std::fabs(d - zr) <= zNow) mark(r, t.x, t.x, NOW);
-                    if (std::fabs(d - (zr + vz * tt)) <= zReach) {
+                    float t1 = tt, t2 = tt;
+                    if (profiled) { float tc = d / v0; t1 = std::min(tt, tc); t2 = std::max(tt, tc); }
+                    float za = zr + vz * t1, zb = zr + vz * t2;
+                    if (d >= std::min(za, zb) - zReach && d <= std::max(za, zb) + zReach) {
                         float cx0 = lo, cx1 = hi;
-                        if (t.wrecked) { float sx = t.vx * std::min(tt, 3.f); cx0 += std::min(sx, 0.f); cx1 += std::max(sx, 0.f); }
-                        mark(r, cx0, cx1, tt <= hardT ? NOW : MEET);
+                        if (t.wrecked) { float sx = t.vx * std::min(t2, 3.f); cx0 += std::min(sx, 0.f); cx1 += std::max(sx, 0.f); }
+                        mark(r, cx0, cx1, t1 <= (vz < 0.f && hardOnc >= 0.f ? hardOnc : hardT) ? NOW : vz < 0.f ? MEETO : MEET);
                     }
                 }
             }
         // per-column costs that don't depend on the row (oncoming lanes), and the earlier line's x per row
         std::vector<float> colCost(static_cast<size_t>(cols), 0.f);
+        constexpr float INF_COL = 1e8f;
         for (int c = 0; c < cols; c++) {
             // any part of us over an oncoming lane
             if (onCost > 0.f && (traffic.dirOf(laneOf(colX(c) - halfW())) < 0 || traffic.dirOf(laneOf(colX(c) + halfW())) < 0))
-                colCost[static_cast<size_t>(c)] += onCost;
+                colCost[static_cast<size_t>(c)] += noOnc ? INF_COL : onCost;  // noOnc: kept out of oncoming lanes altogether
             colCost[static_cast<size_t>(c)] += centre * std::fabs(colX(c) - laneX(laneOf(colX(c))));
         }
         std::vector<float> prevX;
@@ -423,11 +459,22 @@ struct game {
                 prevX[static_cast<size_t>(r)] = z > prev->back().z ? NAN : a.x + (b.x - a.x) * f;
             }
         }
+        // noOnc while we are over an oncoming lane: the line gets the rows it takes to cross back to our side
+        // (at a big cost per row), and from then on it stays out of the oncoming lanes
+        int c0 = std::clamp(static_cast<int>(std::lround((std::clamp(px, -xLim, xLim) + xLim) / COL)), 0, cols - 1);
+        int noOncRow = 1;
+        if (noOnc && colCost[static_cast<size_t>(c0)] >= INF_COL) {
+            int out = -1;
+            for (int d = 1; d < cols && out < 0; d++) {
+                if (c0 + d < cols && colCost[static_cast<size_t>(c0 + d)] < INF_COL) out = d;
+                else if (c0 - d >= 0 && colCost[static_cast<size_t>(c0 - d)] < INF_COL) out = d;
+            }
+            noOncRow = out < 0 ? rows : 1 + (out + shiftRow[1] - 1) / shiftRow[1] + 2;
+        }
         // least sideways movement and fewest meetings, row by row (a little extra for each move, so it holds a line when it can)
         const float INF = 1e9f;
         std::vector<float> cost(static_cast<size_t>(rows * cols), INF);
         std::vector<int> from(static_cast<size_t>(rows * cols), -1);
-        int c0 = std::clamp(static_cast<int>(std::lround((std::clamp(px, -xLim, xLim) + xLim) / COL)), 0, cols - 1);
         cost[static_cast<size_t>(c0)] = 0.f;
         int lastRow = 0;
         for (int r = 1; r < rows; r++) {
@@ -436,9 +483,14 @@ struct game {
             for (int c = 0; c < cols; c++) {
                 size_t i = static_cast<size_t>(r * cols + c);
                 if (blocked[i] == NOW) continue;
-                float here = (blocked[i] == MEET ? MEET_COST : 0.f) + colCost[static_cast<size_t>(c)];
+                float cc = colCost[static_cast<size_t>(c)];
+                if (cc >= INF_COL) {
+                    if (r >= noOncRow) continue;
+                    cc += -INF_COL + 1000.f;  // still getting back to our side
+                }
+                float here = (blocked[i] == MEET ? MEET_COST : blocked[i] == MEETO ? meetOnc : 0.f) + cc;
                 if (!std::isnan(pxr)) here += hold * std::fabs(colX(c) - pxr);
-                for (int p = std::max(0, c - shift); p <= std::min(cols - 1, c + shift); p++) {
+                for (int p = std::max(0, c - shiftRow[static_cast<size_t>(r)]); p <= std::min(cols - 1, c + shiftRow[static_cast<size_t>(r)]); p++) {
                     float pc = cost[static_cast<size_t>((r - 1) * cols + p)];
                     if (pc >= INF) continue;
                     float k = pc + here + std::abs(c - p) * COL + (c != p ? 0.05f : 0.f);
@@ -456,14 +508,22 @@ struct game {
             if (k < INF && (best < 0 || k < cost[static_cast<size_t>(lastRow * cols + best)] - 1e-4f)) best = c;
         }
         std::vector<pathPt> pts;
-        for (int r = lastRow, c = best; r >= 0 && c >= 0; c = from[static_cast<size_t>(r * cols + c)], r--)
+        if (meetZ) *meetZ = 1e9f;
+        for (int r = lastRow, c = best; r >= 0 && c >= 0; c = from[static_cast<size_t>(r * cols + c)], r--) {
             pts.push_back({r == 0 ? px : colX(c), r * STEP});
+            if (meetZ && r > 0 && blocked[static_cast<size_t>(r * cols + c)] != 0) *meetZ = r * STEP;
+        }
         std::reverse(pts.begin(), pts.end());
         return pts;
     }
     mutable std::vector<pathPt> apPath;  // path mode: the line being followed (z ahead of apPathZ0)
     mutable double apPathZ0 = 0.0;
     mutable float apPathAim = 0.f;        // path mode: the x steered at (for the tests' log)
+    // why the autopilot is (or isn't) on the throttle this frame, for the tests' breakdown
+    enum { AP_GAS, AP_ROOM, AP_BRAKE, AP_ONC, AP_LIFT, AP_CLOSE, AP_WHEELIE, AP_WHYS };
+    mutable int apWhy = AP_GAS;
+    mutable bool apWhyOncoming = false, apShort = false, apAsp = false;
+    mutable float apAspMeet = 1e9f;
 
     controls autopilot() const {
         controls c;
@@ -571,7 +631,22 @@ struct game {
         if (usePath) {
             // path mode: plan the clear line, smooth it, and steer along it
             float onCost = v * 3.6f < ap.oncomingMinKmh * speedScale ? ap.pathOncomingSlow : ap.pathOncoming;
-            std::vector<pathPt> pts = clearPath(ap.pathLook, ap.pathMargin, ap.pathShift, onCost, ap.pathHold, &apPath, apPathZ0, ap.pathCentre, ap.pathNowT, ap.pathHardT);
+            // slow: no line through the oncoming lanes (as the lane logic), and if we are in one, the line back out of it
+            bool noOnc = ap.slowNoOnc > 0.f && traffic.twoWay && v * 3.6f < ap.oncomingMinKmh * speedScale &&
+                         (ap.slowNoOnc > 1.f || traffic.dirOf(laneOf(px - halfW() - 0.2f)) > 0);
+            // first the line we could take speeding up (aspDv m/s faster, at aspAcc): it is the one that goes round
+            // slower cars instead of sitting behind them. If there is none, the line at the speed we are doing.
+            std::vector<pathPt> pts;
+            apAsp = false;
+            if (ap.aspDv > 0.f) {
+                float meet = 1e9f;
+                pts = clearPath(ap.pathLook, ap.pathMargin, ap.pathShift, onCost, ap.pathHold, &apPath, apPathZ0, ap.pathCentre, ap.pathNowT, ap.pathHardT,
+                                &meet, std::max(v, 8.f) + ap.aspDv, ap.aspAcc, ap.meetOnc, ap.hardOnc, noOnc);
+                apAsp = !pts.empty() && pts.back().z >= std::max(v, 8.f) * ap.aspShort;
+                apAspMeet = meet;
+            }
+            if (!apAsp) pts = clearPath(ap.pathLook, ap.pathMargin, ap.pathShift, onCost, ap.pathHold, &apPath, apPathZ0, ap.pathCentre, ap.pathNowT, ap.pathHardT,
+                                        nullptr, 0.f, 0.f, ap.meetOnc, ap.hardOnc, noOnc);
             for (int k = 0; k < 2; k++)
                 for (size_t i = 1; i + 1 < pts.size(); i++) pts[i].x = 0.25f * pts[i - 1].x + 0.5f * pts[i].x + 0.25f * pts[i + 1].x;
             apPath = pts;
@@ -593,7 +668,11 @@ struct game {
             float zt = zP + Ld, xt = xAt(zt);
             // no way through (the line stops short): follow the lane logic's lane instead (it brakes for what blocks it)
             bool shortPath = pts.size() < 2 || pts.back().z < std::max(v, 8.f) * ap.pathShort;
-            if (shortPath) { xt = laneX(target); apPath.clear(); }
+            if (shortPath) {
+                // never into an oncoming lane with no line: back to our side of the road
+                if (ap.shortOwnSide > 0.f) while (traffic.dirOf(target) < 0 && target < LANES - 1) target++;
+                xt = laneX(target); apPath.clear();
+            }
             aim = xt;
             apPathAim = xt;
             // pure pursuit: the arc through the aim point, tangent to our path's heading
@@ -631,16 +710,29 @@ struct game {
         auto consider = [&](const laneRoom &r) { if (r.slack() < br->slack()) br = &r; };
         consider(toward);
         if (target != cur) consider(room[cur + step(target)]);
-        c.gas = br->dist > br->need * ap.gasK + 10.f;
+        c.gas = br->dist > br->need * ap.gasK + ap.gasPad;
         c.brake = br->dist < br->need;
+        apWhy = c.brake ? AP_BRAKE : c.gas ? AP_GAS : AP_ROOM;
+        apWhyOncoming = br->oncoming;
+        apShort = usePath && apPath.empty();
         if (danger && target != cur && v < 14.f) { c.brake = false; c.gas = true; }  // escaping: speed to steer out with
         // path mode: the line already steers clear of oncoming traffic, and braking doesn't stop an oncoming car,
         // it only takes away the speed to steer out with (and stopped across the centre line, we could never leave)
-        if (usePath && br->oncoming) { c.brake = false; c.gas = v < 14.f; }
-        if (pv->kmh() > ap.liftKmh && br->dist < ap.liftDist) c.gas = false;  // very fast cars: keep some margin
+        // path mode: the faster line is clear a while ahead, so speed up along it (it steers us round what is ahead) unless braking
+        if (usePath && ap.gasLine > 0.f && !c.gas && !c.brake && apAsp && apAspMeet >= std::max(v, 8.f) * ap.gasMeetT) { c.gas = true; apWhy = AP_GAS; }
+        if (usePath && br->oncoming) {
+            c.brake = false; c.gas = v < 14.f; if (!c.gas) apWhy = AP_ONC;
+            // ... but still brake for what is going our way in front of us
+            if (ap.onBrakeSame > 0.f) {
+                laneRoom p2 = roomAt(px, 0.4f, v, true, true, 0.f, true), t2 = roomAt(aim, 0.4f, v, true, true, 0.f, true);
+                const laneRoom &w = p2.slack() < t2.slack() ? p2 : t2;
+                if (w.dist < w.need) { c.brake = true; c.gas = false; apWhy = AP_BRAKE; }
+            }
+        }
+        if (pv->kmh() > ap.liftKmh && br->dist < ap.liftDist && c.gas) { c.gas = false; apWhy = AP_LIFT; }  // very fast cars: keep some margin
         for (int l = std::max(cur - 1, 0); l <= std::min(cur + 1, LANES - 1) && c.gas; l++)
-            if (!room[l].oncoming && room[l].closing > ap.maxClosing && room[l].dist < stopDist(room[l].closing) * 1.5f) c.gas = false;
-        if (wheelie > 0.35f || (wheelie > 0.2f && wheelieRate > 0.6f)) c.gas = false;  // ride a wheelie, don't loop it
+            if (!room[l].oncoming && room[l].closing > ap.maxClosing && room[l].dist < stopDist(room[l].closing) * 1.5f) { c.gas = false; apWhy = AP_CLOSE; }
+        if (c.gas && (wheelie > 0.35f || (wheelie > 0.2f && wheelieRate > 0.6f))) { c.gas = false; apWhy = AP_WHEELIE; }  // ride a wheelie, don't loop it
         return c;
     }
 
