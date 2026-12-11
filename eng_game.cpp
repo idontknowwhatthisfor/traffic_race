@@ -305,95 +305,10 @@ static double dialMax(const playerVehicle &p) {
     return std::max(120.0, std::ceil(top / 40.0) * 40.0);
 }
 
-// the straightest clear line through the traffic from the player to `ahead` m up the road, for the
-// minimap (G). The road ahead is cut into rows every STEP m and each row into columns across it; a
-// cell is blocked if a car is there now, as the map shows it: the line never crosses a car on the map.
-// A cell where a car will be when we get there at the speed we are doing now (each car carried on at
-// its own speed: a wreck sliding, one changing lanes covering both lanes) costs extra, so the line
-// goes around those too when it can, and otherwise runs on through (you will have to brake there).
-// Moving across from one row to the next is limited by how fast we can steer across at this speed,
-// and the path picked is the one with the least sideways movement besides. Returns the points (x
-// across, z ahead), from the player out as far as a clear path reaches (all the way if one does)
+// the minimap's clear line (G): game::clearPath, as SFML points
 static std::vector<sf::Vector2f> clearPath(const game &g, float ahead) {
-    constexpr float STEP = 5.f, COL = 0.3f;
-    const int rows = static_cast<int>(ahead / STEP) + 1;
-    const float xLim = ROAD_HALF - g.halfW() - 0.15f;  // the centre stays this far in from the edges
-    const int cols = static_cast<int>(2.f * xLim / COL) + 1;
-    auto colX = [&](int c) { return -xLim + c * COL; };
-    const float vp = std::max(static_cast<float>(g.pv->speed()), 8.f);  // m/s: standing still, plan as if moving off
-    const float dt = STEP / vp;
-    const int shift = std::max(1, static_cast<int>(g.latCap(vp) * dt / COL));  // columns we can move per row
-    constexpr std::uint8_t MEET = 1, NOW = 2;  // a cell's state: we would meet a car there / a car is there now
-    constexpr float MEET_COST = 6.f;           // m of steering across worth to stay out of a MEET cell
-    std::vector<std::uint8_t> blocked(static_cast<size_t>(rows * cols), 0);
-    if (!g.emptyRoad())
-        for (const trafficCar &t : g.traffic.cars) {
-            float zr = static_cast<float>(t.z - g.pz);
-            float vz = t.wrecked ? t.vz : t.dir * t.v;
-            if (zr + vz * (ahead / vp) < -40.f && zr < -40.f) continue;  // behind us and staying there
-            float lo = t.x, hi = t.x;
-            if (!t.wrecked) {  // the lane it is in and the one it is moving (or indicating) to
-                lo = std::min({lo, laneX(t.lane), laneX(t.toLane)});
-                hi = std::max({hi, laneX(t.lane), laneX(t.toLane)});
-            }
-            float reach = t.model->W / 2 + g.halfW() + 0.35f;
-            // the band of z around it we must not be in: both lengths, a margin, and how far it and
-            // we move against each other in one row's time
-            float zReach = (t.model->L / 2 + g.halfL()) + 2.f + std::fabs(vp - vz) * dt * 0.5f;
-            // and where it is now, as the map shows it (even if it will have moved on by the time we get there)
-            float zNow = t.model->L / 2 + g.halfL() + STEP * 0.5f + 1.f;
-            auto mark = [&](int r, float cx0, float cx1, std::uint8_t how) {
-                int c0 = std::max(0, static_cast<int>(std::ceil((cx0 - reach + xLim) / COL)));
-                int c1 = std::min(cols - 1, static_cast<int>(std::floor((cx1 + reach + xLim) / COL)));
-                for (int c = c0; c <= c1; c++) {
-                    std::uint8_t &b = blocked[static_cast<size_t>(r * cols + c)];
-                    b = std::max(b, how);
-                }
-            };
-            for (int r = 1; r < rows; r++) {
-                float d = r * STEP, tt = d / vp;
-                if (std::fabs(d - zr) <= zNow) mark(r, t.x, t.x, NOW);
-                if (std::fabs(d - (zr + vz * tt)) <= zReach) {
-                    float cx0 = lo, cx1 = hi;
-                    if (t.wrecked) { float sx = t.vx * std::min(tt, 3.f); cx0 += std::min(sx, 0.f); cx1 += std::max(sx, 0.f); }
-                    mark(r, cx0, cx1, MEET);
-                }
-            }
-        }
-    // least sideways movement and fewest meetings, row by row (a little extra for each move, so it holds a line when it can)
-    const float INF = 1e9f;
-    std::vector<float> cost(static_cast<size_t>(rows * cols), INF);
-    std::vector<int> from(static_cast<size_t>(rows * cols), -1);
-    int c0 = std::clamp(static_cast<int>(std::lround((std::clamp(g.px, -xLim, xLim) + xLim) / COL)), 0, cols - 1);
-    cost[static_cast<size_t>(c0)] = 0.f;
-    int lastRow = 0;
-    for (int r = 1; r < rows; r++) {
-        bool any = false;
-        for (int c = 0; c < cols; c++) {
-            size_t i = static_cast<size_t>(r * cols + c);
-            if (blocked[i] == NOW) continue;
-            float here = blocked[i] == MEET ? MEET_COST : 0.f;
-            for (int p = std::max(0, c - shift); p <= std::min(cols - 1, c + shift); p++) {
-                float pc = cost[static_cast<size_t>((r - 1) * cols + p)];
-                if (pc >= INF) continue;
-                float k = pc + here + std::abs(c - p) * COL + (c != p ? 0.05f : 0.f);
-                if (k < cost[i]) { cost[i] = k; from[i] = p; }
-            }
-            any |= cost[i] < INF;
-        }
-        if (!any) break;
-        lastRow = r;
-    }
-    // the cheapest end on the furthest row reached (nearest the middle of the road on a tie), traced back
-    int best = -1;
-    for (int c = 0; c < cols; c++) {
-        float k = cost[static_cast<size_t>(lastRow * cols + c)];
-        if (k < INF && (best < 0 || k < cost[static_cast<size_t>(lastRow * cols + best)] - 1e-4f)) best = c;
-    }
     std::vector<sf::Vector2f> pts;
-    for (int r = lastRow, c = best; r >= 0 && c >= 0; c = from[static_cast<size_t>(r * cols + c)], r--)
-        pts.push_back({r == 0 ? g.px : colX(c), r * STEP});
-    std::reverse(pts.begin(), pts.end());
+    for (const game::pathPt &p : g.clearPath(ahead)) pts.push_back({p.x, p.z});
     return pts;
 }
 
